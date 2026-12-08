@@ -27,10 +27,6 @@ MyStackViewPage {
             rowHeight: groupBoxRowHeight
         }
 
-        StableTurnGroupBox {
-            rowHeight: groupBoxRowHeight
-        }
-
         RotateSpaceGroupBox{
             id: rotateSpaceGroupBox
             rowHeight: groupBoxRowHeight

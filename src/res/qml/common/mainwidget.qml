@@ -10,6 +10,7 @@ import "../video_page"
 import "../chaperone_page"
 import "../steamvr_page"
 import "../rotation_page"
+import "../stable_turn_page"
 import "../steamvr_page/steamvr_additional"
 import ovras.advsettings
 
@@ -65,6 +66,7 @@ Rectangle {
         { text: qsTr("Motion"), icon: "motion_tab_icon.svg", page: motionPage, separator: true },
         { text: qsTr("Orient"), icon: "orient_tab_icon.svg", page: orientPage },
         { text: qsTr("Rotation"), icon: "rotation_tab_icon.svg", page: rotationPage },
+        { text: qsTr("Stable Turn"), icon: "stable_turn_tab_icon.svg", page: stableTurnPage },
         { text: qsTr("SteamVR"), icon: "steamvr_tab_icon.svg", page: steamVRPage, separator: true },
         { text: qsTr("Audio"), icon: "audio_tab_icon.svg", page: audioPage },
         { text: qsTr("Video"), icon: "video_tab_icon.svg", page: videoPage },
@@ -509,6 +511,11 @@ Rectangle {
     }
 
     property RotationPage  rotationPage: RotationPage {
+        stackView: mainView
+        visible: false
+    }
+
+    property StableTurnPage stableTurnPage: StableTurnPage {
         stackView: mainView
         visible: false
     }

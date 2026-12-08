@@ -446,7 +446,31 @@ private:
         BoolSettingValue{ BoolSetting::STEAMVR_perappBindEnabled,
                           SettingCategory::SteamVR,
                           QtInfo{ "perappBindEnabled" },
-                          false }
+                          false },
+        BoolSettingValue{ BoolSetting::PLAYSPACE_ankleLockEnabled,
+                          SettingCategory::Playspace,
+                          QtInfo{ "ankleLockEnabled" },
+                          true },
+        BoolSettingValue{ BoolSetting::PLAYSPACE_ankleTriggerStableTurn,
+                          SettingCategory::Playspace,
+                          QtInfo{ "ankleTriggerStableTurn" },
+                          true },
+        BoolSettingValue{ BoolSetting::PLAYSPACE_ankleTriggerSmoothTurn,
+                          SettingCategory::Playspace,
+                          QtInfo{ "ankleTriggerSmoothTurn" },
+                          true },
+        BoolSettingValue{ BoolSetting::PLAYSPACE_ankleTriggerSpaceTurn,
+                          SettingCategory::Playspace,
+                          QtInfo{ "ankleTriggerSpaceTurn" },
+                          true },
+        BoolSettingValue{ BoolSetting::PLAYSPACE_ankleTriggerAutoDetect,
+                          SettingCategory::Playspace,
+                          QtInfo{ "ankleTriggerAutoDetect" },
+                          false },
+        BoolSettingValue{ BoolSetting::PLAYSPACE_ankleSpeedAdaptive,
+                          SettingCategory::Playspace,
+                          QtInfo{ "ankleSpeedAdaptive" },
+                          true }
     };
 
     constexpr static auto doubleSettingSize
@@ -566,6 +590,22 @@ private:
             SettingCategory::Rotation,
             QtInfo{ "autoturnViewRatchettingPercent" },
             0.05 },
+        DoubleSettingValue{ DoubleSetting::PLAYSPACE_ankleTauDamp,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleTauDamp" },
+                            1.0 },
+        DoubleSettingValue{ DoubleSetting::PLAYSPACE_ankleStopTimeout,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleStopTimeout" },
+                            1.8 },
+        DoubleSettingValue{ DoubleSetting::PLAYSPACE_ankleLiftThresholdCm,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleLiftThresholdCm" },
+                            6.0 },
+        DoubleSettingValue{ DoubleSetting::PLAYSPACE_ankleAutoDetectMinDegPerSec,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleAutoDetectMinDegPerSec" },
+                            12.0 },
     };
 
     constexpr static auto stringSettingsSize
@@ -630,6 +670,19 @@ private:
                             SettingCategory::Playspace,
                             QtInfo{ "customDragDevice" },
                             "" },
+        // Manual tracker serial overrides for Ankle Stabilizer (empty = Auto by SteamVR role).
+        StringSettingValue{ StringSetting::PLAYSPACE_ankleWaistDevice,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleWaistDevice" },
+                            "" },
+        StringSettingValue{ StringSetting::PLAYSPACE_ankleLeftFootDevice,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleLeftFootDevice" },
+                            "" },
+        StringSettingValue{ StringSetting::PLAYSPACE_ankleRightFootDevice,
+                            SettingCategory::Playspace,
+                            QtInfo{ "ankleRightFootDevice" },
+                            "" },
     };
 
     constexpr static auto intSettingsSize
@@ -681,6 +734,14 @@ private:
                          SettingCategory::Rotation,
                          QtInfo{ "autoturnMode" },
                          1 },
+        IntSettingValue{ IntSetting::PLAYSPACE_ankleFootPolicy,
+                         SettingCategory::Playspace,
+                         QtInfo{ "ankleFootPolicy" },
+                         0 },
+        IntSettingValue{ IntSetting::PLAYSPACE_ankleFilterMode,
+                         SettingCategory::Playspace,
+                         QtInfo{ "ankleFilterMode" },
+                         3 },
 
     };
 };

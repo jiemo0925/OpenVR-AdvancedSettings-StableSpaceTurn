@@ -63,6 +63,8 @@ set(SRCS
     src/tabcontrollers/SteamVRTabController.cpp
     src/tabcontrollers/UtilitiesTabController.cpp
     src/tabcontrollers/VideoTabController.cpp
+    src/utils/AnkleLockClient.cpp
+    src/utils/AnkleTrackerOverlay.cpp
     src/utils/ChaperoneUtils.cpp
     src/utils/FrameRateUtils.cpp
     src/utils/ImageUtils.cpp
@@ -112,7 +114,11 @@ set(HEADERS
     src/tabcontrollers/SteamVRTabController.h
     src/tabcontrollers/UtilitiesTabController.h
     src/tabcontrollers/VideoTabController.h
+    src/utils/AnkleLockClient.h
+    src/utils/AnkleTrackerOverlay.h
     src/utils/ChaperoneUtils.h
+    shared/AnkleYawFilter.h
+    shared/StableSTAnkleIPC.h
     src/utils/FrameRateUtils.h
     src/utils/ImageUtils.h
     src/utils/paths.h
@@ -194,6 +200,8 @@ set(QML_FILERC
     src/res/qml/rotation_page/rotate_space/RotateSpaceGroupBox.qml
     src/res/qml/rotation_page/RotationPage.qml
     src/res/qml/rotation_page/StableTurnGroupBox.qml
+    src/res/qml/stable_turn_page/StableTurnPage.qml
+    src/res/qml/stable_turn_page/AnkleTrackerPickerDialog.qml
     src/res/qml/video_page/brightness/BrightnessGroupBox.qml
     src/res/qml/video_page/profiles/VideoProfileGroupBox.qml
     src/res/qml/video_page/overlaycolorbright/OverlayMethodGroupBox.qml
@@ -244,6 +252,7 @@ set(ResourcesRC
     src/res/img/main_menu_icons/offsets_tab_icon.svg
     src/res/img/main_menu_icons/orient_tab_icon.svg
     src/res/img/main_menu_icons/rotation_tab_icon.svg
+    src/res/img/main_menu_icons/stable_turn_tab_icon.svg
     src/res/img/main_menu_icons/settings_tab_icon.svg
     src/res/img/main_menu_icons/space_fix_tab_icon.svg
     src/res/img/main_menu_icons/statistics_tab_icon.svg
@@ -339,6 +348,34 @@ set(COPY_DEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
 set_target_properties(AdvancedSettings PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${COPY_DEST_DIR}"
 )
+
+if (WIN32)
+    add_library(driver_stablest_ankle SHARED
+        driver/driver_stablest_ankle.cpp
+        shared/AnkleYawFilter.h
+        shared/StableSTAnkleIPC.h
+    )
+    target_include_directories(driver_stablest_ankle PRIVATE
+        "${CMAKE_SOURCE_DIR}/third-party/openvr/headers"
+        "${CMAKE_SOURCE_DIR}/shared"
+    )
+    set_target_properties(driver_stablest_ankle PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "driver_stablest_ankle"
+        RUNTIME_OUTPUT_DIRECTORY "${COPY_DEST_DIR}/drivers/stablest_ankle/bin/win64"
+    )
+    add_custom_command(TARGET driver_stablest_ankle POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/driver/driver.vrdrivermanifest"
+            "${COPY_DEST_DIR}/drivers/stablest_ankle/driver.vrdrivermanifest"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "${COPY_DEST_DIR}/drivers/stablest_ankle/resources/settings"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/driver/resources/settings/default.vrsettings"
+            "${COPY_DEST_DIR}/drivers/stablest_ankle/resources/settings/default.vrsettings"
+    )
+    add_dependencies(AdvancedSettings driver_stablest_ankle)
+endif ()
 
 # readmeCopy
 add_custom_command(TARGET AdvancedSettings POST_BUILD
@@ -464,7 +501,7 @@ if (WIN32)
                 _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING
         )
         target_compile_options(AdvancedSettings PRIVATE
-                /GL /Gw /W4 /permissive- /w14254 /w14263 /w14265 /w14287 /w14296 /w14311
+                $<$<VERSION_GREATER_EQUAL:${MSVC_VERSION},1930>:/GL> /Gw /W4 /permissive- /w14254 /w14263 /w14265 /w14287 /w14296 /w14311
                 /w14545 /w14546 /w14547 /w14549 /w14555 /w14640 /w14826 /w14905 /w14906
                 /w14928 /wd4127 /we4289 /Zc:__cplusplus
         )
@@ -629,6 +666,18 @@ if (WIN32)
             "${CMAKE_SOURCE_DIR}/src/package_files/restartvrserver.bat"
             DESTINATION ${CMAKE_INSTALL_BINDIR}
     )
+    install(FILES
+            "$<TARGET_FILE:driver_stablest_ankle>"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}/drivers/stablest_ankle/bin/win64"
+    )
+    install(FILES
+            "${CMAKE_SOURCE_DIR}/driver/driver.vrdrivermanifest"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}/drivers/stablest_ankle"
+    )
+    install(FILES
+            "${CMAKE_SOURCE_DIR}/driver/resources/settings/default.vrsettings"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}/drivers/stablest_ankle/resources/settings"
+    )
 
     # Ship the MSVC runtime DLLs next to the exe instead of windeployqt's
     # vc_redist installer. The UCRT is part of Windows 10+, so it is skipped.
@@ -705,6 +754,22 @@ if (UNIX AND NOT APPLE)
         endforeach()
         message(STATUS "Replaced library symlinks with real files")
     ]])
+endif ()
+
+include(CTest)
+if (BUILD_TESTING)
+    add_executable(stable_turn_test
+        test/stable_turn/stable_turn.cpp
+        src/utils/StableTurn.h
+    )
+    add_test(NAME stable_turn_test COMMAND stable_turn_test)
+
+    add_executable(ankle_filter_test
+        test/stable_turn/ankle_filter_test.cpp
+        shared/AnkleYawFilter.h
+        shared/StableSTAnkleIPC.h
+    )
+    add_test(NAME ankle_filter_test COMMAND ankle_filter_test)
 endif ()
 
 if (WIN32)

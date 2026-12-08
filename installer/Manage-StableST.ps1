@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-function Find-SteamOVRAS {
+function Get-SteamLibraries {
     $registryKeys = @(
         @{ Path = 'HKCU:\Software\Valve\Steam'; Name = 'SteamPath' },
         @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam'; Name = 'InstallPath' },
@@ -28,8 +28,12 @@ function Find-SteamOVRAS {
             }
         }
     }
+    return @($libraries | Where-Object { $_ -and [IO.Path]::IsPathRooted($_) } | Sort-Object -Unique)
+}
+
+function Find-SteamOVRAS {
+    $libraries = Get-SteamLibraries
     $paths = foreach ($library in $libraries) {
-        if (![IO.Path]::IsPathRooted($library)) { continue }
         $manifest = Join-Path $library 'steamapps\appmanifest_1009850.acf'
         if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
         $match = [regex]::Match((Get-Content -Raw -Encoding UTF8 -LiteralPath $manifest), '(?m)^\s*"installdir"\s+"([^"\\/]+)"')
@@ -43,6 +47,208 @@ function Find-SteamOVRAS {
         throw "Expected one Steam OVR Advanced Settings installation. Found $($uniquePaths.Count). Use -InstallPath with the folder containing AdvancedSettings.exe. $($uniquePaths -join ', ')"
     }
     return $uniquePaths[0]
+}
+
+function Get-OpenVRPathsFile {
+    return Join-Path $env:LOCALAPPDATA 'openvr\openvrpaths.vrpath'
+}
+
+function Find-VRPathReg {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $vrpaths = Get-OpenVRPathsFile
+    if (Test-Path -LiteralPath $vrpaths -PathType Leaf) {
+        try {
+            $json = Get-Content -Raw -Encoding UTF8 -LiteralPath $vrpaths | ConvertFrom-Json
+            foreach ($rt in @($json.runtime)) {
+                if ($rt) { $candidates.Add((Join-Path $rt 'bin\win64\vrpathreg.exe')) }
+            }
+        } catch {}
+    }
+    foreach ($library in (Get-SteamLibraries)) {
+        $candidates.Add((Join-Path $library 'steamapps\common\SteamVR\bin\win64\vrpathreg.exe'))
+    }
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
+            return $c
+        }
+    }
+    return $null
+}
+
+function Get-RegisteredStableSTDrivers {
+    $vrpathsFile = Get-OpenVRPathsFile
+    if (!(Test-Path -LiteralPath $vrpathsFile -PathType Leaf)) {
+        return @()
+    }
+    $json = Get-Content -Raw -Encoding UTF8 -LiteralPath $vrpathsFile | ConvertFrom-Json
+    return @($json.external_drivers | Where-Object { $_ -and ($_ -match '(?i)[\\/]stablest_ankle[\\/]?$') })
+}
+
+function Assert-StableSTDriverPayload([string] $Folder) {
+    $requiredDriverFiles = @(
+        'drivers\stablest_ankle\driver.vrdrivermanifest',
+        'drivers\stablest_ankle\bin\win64\driver_stablest_ankle.dll',
+        'drivers\stablest_ankle\resources\settings\default.vrsettings'
+    )
+    foreach ($rel in $requiredDriverFiles) {
+        $full = Join-Path $Folder $rel
+        if (!(Test-Path -LiteralPath $full -PathType Leaf)) {
+            throw "Missing required companion driver file '$rel' in $Folder"
+        }
+    }
+}
+
+function Invoke-VRPathReg([string] $ExePath, [string[]] $Arguments) {
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $ExePath @Arguments 2>&1
+        return @{ ExitCode = $LASTEXITCODE; Output = ($output -join ' ') }
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+}
+
+function Set-StableSTDriverRegistration([string] $DriverDir, [string] $Action) {
+    $vrpathreg = Find-VRPathReg
+    $vrpathsFile = Get-OpenVRPathsFile
+    $existingMatches = @(Get-RegisteredStableSTDrivers)
+
+    if ($Action -eq 'Add') {
+        $manifestFile = Join-Path $DriverDir 'driver.vrdrivermanifest'
+        if (!$DriverDir -or !(Test-Path -LiteralPath $manifestFile -PathType Leaf)) {
+            throw "Cannot register companion driver; missing manifest at: $manifestFile"
+        }
+    }
+
+    if ($vrpathreg) {
+        foreach ($oldPath in $existingMatches) {
+            $res = Invoke-VRPathReg $vrpathreg @('removedriver', $oldPath)
+            if ($res.ExitCode -ne 0) {
+                throw "Failed to unregister SteamVR driver via vrpathreg (exit code $($res.ExitCode)): $oldPath. $($res.Output)"
+            }
+        }
+        if ($Action -eq 'Add') {
+            $res = Invoke-VRPathReg $vrpathreg @('adddriver', $DriverDir)
+            if ($res.ExitCode -ne 0) {
+                throw "Failed to register SteamVR driver via vrpathreg (exit code $($res.ExitCode)): $DriverDir. $($res.Output)"
+            }
+            if (Test-Path -LiteralPath $vrpathsFile -PathType Leaf) {
+                $afterAdd = @(Get-RegisteredStableSTDrivers)
+                $normTarget = $DriverDir.TrimEnd('\', '/')
+                $matched = @($afterAdd | Where-Object { $_.TrimEnd('\', '/').Equals($normTarget, [StringComparison]::OrdinalIgnoreCase) })
+                if ($matched.Count -eq 0) {
+                    throw "vrpathreg adddriver returned 0, but '$DriverDir' was not found in $vrpathsFile"
+                }
+            }
+            Write-Host "SteamVR driver registered: $DriverDir"
+        } else {
+            if (Test-Path -LiteralPath $vrpathsFile -PathType Leaf) {
+                $remaining = @(Get-RegisteredStableSTDrivers)
+                if ($remaining.Count -gt 0) {
+                    throw "SteamVR driver entry still present after removedriver in ${vrpathsFile}: $($remaining -join ', ')"
+                }
+            }
+            if ($existingMatches.Count -gt 0) {
+                Write-Host "SteamVR driver unregistered: $($existingMatches -join ', ')"
+            }
+        }
+        return
+    }
+
+    # Fallback: update openvrpaths.vrpath directly if vrpathreg.exe was not found
+    if (!(Test-Path -LiteralPath $vrpathsFile -PathType Leaf)) {
+        if ($Action -eq 'Add') {
+            throw "Neither vrpathreg.exe nor $vrpathsFile was found; cannot register companion SteamVR driver."
+        }
+        return
+    }
+
+    $json = Get-Content -Raw -Encoding UTF8 -LiteralPath $vrpathsFile | ConvertFrom-Json
+    $kept = @($json.external_drivers | Where-Object { $_ -and -not ($_ -match '(?i)[\\/]stablest_ankle[\\/]?$') })
+    if ($Action -eq 'Add') {
+        $kept += $DriverDir
+        Write-Host "SteamVR driver registered (openvrpaths.vrpath): $DriverDir"
+    } elseif ($existingMatches.Count -gt 0) {
+        Write-Host "SteamVR driver unregistered (openvrpaths.vrpath): $($existingMatches -join ', ')"
+    }
+    $json.external_drivers = @($kept)
+    $json | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $vrpathsFile -Encoding UTF8
+}
+
+function Get-NormalizedDriverSet([string[]] $Paths) {
+    $norm = foreach ($p in @($Paths)) {
+        if ($p) { $p.TrimEnd('\', '/').ToLowerInvariant() }
+    }
+    return @($norm | Sort-Object -Unique)
+}
+
+function Compare-DriverSet([string[]] $Expected, [string[]] $Actual) {
+    $e = @(Get-NormalizedDriverSet $Expected)
+    $a = @(Get-NormalizedDriverSet $Actual)
+    if ($e.Count -ne $a.Count) { return $false }
+    for ($i = 0; $i -lt $e.Count; $i++) {
+        if ($e[$i] -ne $a[$i]) { return $false }
+    }
+    return $true
+}
+
+function Restore-PreviousDriverRegistrations([string[]] $PreviousPaths) {
+    $vrpathreg = Find-VRPathReg
+    $vrpathsFile = Get-OpenVRPathsFile
+    $errors = New-Object System.Collections.Generic.List[string]
+
+    if (Test-Path -LiteralPath $vrpathsFile -PathType Leaf) {
+        $alreadyMatches = @(Get-RegisteredStableSTDrivers)
+        if (Compare-DriverSet -Expected $PreviousPaths -Actual $alreadyMatches) {
+            return
+        }
+    }
+
+    if ($vrpathreg) {
+        $current = @(Get-RegisteredStableSTDrivers)
+        foreach ($p in $current) {
+            $res = Invoke-VRPathReg $vrpathreg @('removedriver', $p)
+            if ($res.ExitCode -ne 0) {
+                $errors.Add("removedriver failed (exit $($res.ExitCode)) for '$p': $($res.Output)")
+            }
+        }
+        foreach ($p in @($PreviousPaths)) {
+            if (!$p) { continue }
+            $manifest = Join-Path $p 'driver.vrdrivermanifest'
+            if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) {
+                $errors.Add("cannot re-register '$p': missing driver.vrdrivermanifest")
+                continue
+            }
+            $res = Invoke-VRPathReg $vrpathreg @('adddriver', $p)
+            if ($res.ExitCode -ne 0) {
+                $errors.Add("adddriver failed (exit $($res.ExitCode)) for '$p': $($res.Output)")
+            }
+        }
+    } elseif (Test-Path -LiteralPath $vrpathsFile -PathType Leaf) {
+        $json = Get-Content -Raw -Encoding UTF8 -LiteralPath $vrpathsFile | ConvertFrom-Json
+        $kept = @($json.external_drivers | Where-Object { $_ -and -not ($_ -match '(?i)[\\/]stablest_ankle[\\/]?$') })
+        foreach ($p in @($PreviousPaths)) {
+            if ($p) { $kept += $p }
+        }
+        $json.external_drivers = @($kept)
+        $json | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $vrpathsFile -Encoding UTF8
+    } elseif (@($PreviousPaths).Count -gt 0) {
+        $errors.Add("neither vrpathreg.exe nor $vrpathsFile found to restore previous registrations")
+    }
+
+    if (Test-Path -LiteralPath $vrpathsFile -PathType Leaf) {
+        $actualAfter = @(Get-RegisteredStableSTDrivers)
+        if (!(Compare-DriverSet -Expected $PreviousPaths -Actual $actualAfter)) {
+            $expStr = if (@($PreviousPaths).Count -gt 0) { $PreviousPaths -join ', ' } else { '<none>' }
+            $actStr = if ($actualAfter.Count -gt 0) { $actualAfter -join ', ' } else { '<none>' }
+            $errors.Add("registration mismatch after rollback (expected: [$expStr], actual: [$actStr])")
+        }
+    }
+
+    if ($errors.Count -gt 0) {
+        throw ($errors -join '; ')
+    }
 }
 
 function Get-OVRASVariant([string] $Folder) {
@@ -109,6 +315,7 @@ try {
             throw 'Extract the package outside the installed OVRAS directory.'
         }
         if ((Get-OVRASVariant $payload) -ne 'stableST') { throw "Invalid stableST payload: $payload" }
+        Assert-StableSTDriverPayload $payload
     }
 
     $lock = $null
@@ -132,6 +339,8 @@ try {
 
         Write-Host "OVRAS directory: $target"
         Write-Host "Original backup: $backup"
+        $driverDir = Join-Path $target 'drivers\stablest_ankle'
+        Write-Host "Ankle driver   : $driverDir"
         if ($Preview) { return }
         Assert-Closed
 
@@ -145,22 +354,60 @@ try {
         if ($LASTEXITCODE -ge 8 -or (Get-OVRASVariant $staging) -ne $expected) {
             throw "Copy failed. The installed directory was not moved. Staging directory: $staging"
         }
+        if ($Mode -eq 'Install') {
+            Assert-StableSTDriverPayload $staging
+        }
         Assert-Closed
 
-        if ($hasTarget) { [IO.Directory]::Move($target, $displaced) }
+        $previousDriverPaths = @(Get-RegisteredStableSTDrivers)
+        $movedTargetOut = $false
+        $movedStagingIn = $false
+
         try {
-            [IO.Directory]::Move($staging, $target)
-        } catch {
-            $moveError = $_
             if ($hasTarget) {
+                [IO.Directory]::Move($target, $displaced)
+                $movedTargetOut = $true
+            }
+            [IO.Directory]::Move($staging, $target)
+            $movedStagingIn = $true
+
+            if ($Mode -eq 'Install') {
+                Set-StableSTDriverRegistration -DriverDir $driverDir -Action 'Add'
+            } else {
+                Set-StableSTDriverRegistration -DriverDir $driverDir -Action 'Remove'
+            }
+        } catch {
+            $opError = $_
+            $rollbackIssues = New-Object System.Collections.Generic.List[string]
+            if ($movedStagingIn) {
+                try {
+                    [IO.Directory]::Move($target, $staging)
+                } catch {
+                    $rollbackIssues.Add("Could not move new target back to staging ($staging): $_")
+                }
+            }
+            if ($movedTargetOut) {
                 try {
                     [IO.Directory]::Move($displaced, $target)
                 } catch {
-                    throw "Replacement and rollback failed. The previous installation is at $displaced. $moveError $_"
+                    $rollbackIssues.Add("Could not restore previous installation from $displaced to ${target}: $_")
                 }
             }
-            throw "Replacement failed. Staged files are at $staging. $moveError"
+            try {
+                Restore-PreviousDriverRegistrations -PreviousPaths $previousDriverPaths
+            } catch {
+                $rollbackIssues.Add("Could not restore previous driver registrations: $_")
+            }
+
+            if ($rollbackIssues.Count -gt 0) {
+                $curReg = @()
+                try { $curReg = @(Get-RegisteredStableSTDrivers) } catch {}
+                $curRegStr = if ($curReg.Count -gt 0) { $curReg -join ', ' } else { '<none>' }
+                throw "Operation ($Mode) failed AND rollback was incomplete. Error: $opError | Rollback issues: $($rollbackIssues -join '; ') | Target: $target | Displaced: $displaced | Backup: $backup | Staging: $staging | RegisteredDrivers: [$curRegStr]"
+            }
+            throw "Operation ($Mode) failed and was cleanly rolled back to previous state. Error: $opError"
         }
+
         Write-Host "Completed: $Mode"
         if ($hasTarget -and $hasBackup) { Write-Host "Previous installation preserved at: $displaced" }
     } finally {

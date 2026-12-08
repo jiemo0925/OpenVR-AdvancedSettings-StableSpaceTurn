@@ -55,6 +55,7 @@ void MoveCenterTabController::initStage1()
     // Mainly for logging don't need this anymore?
     //captureInitialPose();
     reloadOffsetProfiles();
+    m_ankleLockClient.init();
     m_lastDragUpdateTimePoint = std::chrono::steady_clock::now();
     m_lastGravityUpdateTimePoint = std::chrono::steady_clock::now();
 }
@@ -659,6 +660,489 @@ void MoveCenterTabController::setOneClickTurnAngle( double value )
                               value );
         emit oneClickTurnAngleChanged( value );
     }
+}
+
+bool MoveCenterTabController::ankleLockEnabled() const
+{
+    return settings::getSetting(
+        settings::BoolSetting::PLAYSPACE_ankleLockEnabled );
+}
+
+void MoveCenterTabController::setAnkleLockEnabled( bool value )
+{
+    if ( value != ankleLockEnabled() )
+    {
+        settings::setSetting(
+            settings::BoolSetting::PLAYSPACE_ankleLockEnabled, value );
+        emit ankleLockEnabledChanged( value );
+    }
+}
+
+bool MoveCenterTabController::ankleTriggerStableTurn() const
+{
+    return settings::getSetting(
+        settings::BoolSetting::PLAYSPACE_ankleTriggerStableTurn );
+}
+
+void MoveCenterTabController::setAnkleTriggerStableTurn( bool value )
+{
+    if ( value != ankleTriggerStableTurn() )
+    {
+        settings::setSetting(
+            settings::BoolSetting::PLAYSPACE_ankleTriggerStableTurn, value );
+        emit ankleTriggerStableTurnChanged( value );
+    }
+}
+
+bool MoveCenterTabController::ankleTriggerSmoothTurn() const
+{
+    return settings::getSetting(
+        settings::BoolSetting::PLAYSPACE_ankleTriggerSmoothTurn );
+}
+
+void MoveCenterTabController::setAnkleTriggerSmoothTurn( bool value )
+{
+    if ( value != ankleTriggerSmoothTurn() )
+    {
+        settings::setSetting(
+            settings::BoolSetting::PLAYSPACE_ankleTriggerSmoothTurn, value );
+        emit ankleTriggerSmoothTurnChanged( value );
+    }
+}
+
+bool MoveCenterTabController::ankleTriggerSpaceTurn() const
+{
+    return settings::getSetting(
+        settings::BoolSetting::PLAYSPACE_ankleTriggerSpaceTurn );
+}
+
+void MoveCenterTabController::setAnkleTriggerSpaceTurn( bool value )
+{
+    if ( value != ankleTriggerSpaceTurn() )
+    {
+        settings::setSetting(
+            settings::BoolSetting::PLAYSPACE_ankleTriggerSpaceTurn, value );
+        emit ankleTriggerSpaceTurnChanged( value );
+    }
+}
+
+bool MoveCenterTabController::ankleTriggerAutoDetect() const
+{
+    return settings::getSetting(
+        settings::BoolSetting::PLAYSPACE_ankleTriggerAutoDetect );
+}
+
+void MoveCenterTabController::setAnkleTriggerAutoDetect( bool value )
+{
+    if ( value != ankleTriggerAutoDetect() )
+    {
+        settings::setSetting(
+            settings::BoolSetting::PLAYSPACE_ankleTriggerAutoDetect, value );
+        emit ankleTriggerAutoDetectChanged( value );
+    }
+}
+
+bool MoveCenterTabController::ankleSpeedAdaptive() const
+{
+    return settings::getSetting(
+        settings::BoolSetting::PLAYSPACE_ankleSpeedAdaptive );
+}
+
+void MoveCenterTabController::setAnkleSpeedAdaptive( bool value )
+{
+    if ( value != ankleSpeedAdaptive() )
+    {
+        settings::setSetting(
+            settings::BoolSetting::PLAYSPACE_ankleSpeedAdaptive, value );
+        emit ankleSpeedAdaptiveChanged( value );
+    }
+}
+
+int MoveCenterTabController::ankleFootPolicy() const
+{
+    return std::clamp(
+        settings::getSetting( settings::IntSetting::PLAYSPACE_ankleFootPolicy ),
+        0,
+        2 );
+}
+
+void MoveCenterTabController::setAnkleFootPolicy( int value )
+{
+    value = std::clamp( value, 0, 2 );
+    if ( value != ankleFootPolicy() )
+    {
+        settings::setSetting( settings::IntSetting::PLAYSPACE_ankleFootPolicy,
+                              value );
+        emit ankleFootPolicyChanged( value );
+    }
+}
+
+int MoveCenterTabController::ankleFilterMode() const
+{
+    return std::clamp(
+        settings::getSetting( settings::IntSetting::PLAYSPACE_ankleFilterMode ),
+        1,
+        3 );
+}
+
+void MoveCenterTabController::setAnkleFilterMode( int value )
+{
+    value = std::clamp( value, 1, 3 );
+    if ( value != ankleFilterMode() )
+    {
+        settings::setSetting( settings::IntSetting::PLAYSPACE_ankleFilterMode,
+                              value );
+        emit ankleFilterModeChanged( value );
+    }
+}
+
+double MoveCenterTabController::ankleTauDamp() const
+{
+    const double v = settings::getSetting(
+        settings::DoubleSetting::PLAYSPACE_ankleTauDamp );
+    return std::isfinite( v ) ? std::clamp( v, 0.2, 3.0 ) : 1.0;
+}
+
+void MoveCenterTabController::setAnkleTauDamp( double value )
+{
+    if ( !std::isfinite( value ) )
+    {
+        return;
+    }
+    value = std::clamp( value, 0.2, 3.0 );
+    if ( std::abs( value - ankleTauDamp() ) > 1e-4 )
+    {
+        settings::setSetting( settings::DoubleSetting::PLAYSPACE_ankleTauDamp,
+                              value );
+        emit ankleTauDampChanged( value );
+    }
+}
+
+double MoveCenterTabController::ankleStopTimeout() const
+{
+    const double v = settings::getSetting(
+        settings::DoubleSetting::PLAYSPACE_ankleStopTimeout );
+    return std::isfinite( v ) ? std::clamp( v, 0.5, 4.0 ) : 1.8;
+}
+
+void MoveCenterTabController::setAnkleStopTimeout( double value )
+{
+    if ( !std::isfinite( value ) )
+    {
+        return;
+    }
+    value = std::clamp( value, 0.5, 4.0 );
+    if ( std::abs( value - ankleStopTimeout() ) > 1e-4 )
+    {
+        settings::setSetting(
+            settings::DoubleSetting::PLAYSPACE_ankleStopTimeout, value );
+        emit ankleStopTimeoutChanged( value );
+    }
+}
+
+double MoveCenterTabController::ankleLiftThresholdCm() const
+{
+    const double v = settings::getSetting(
+        settings::DoubleSetting::PLAYSPACE_ankleLiftThresholdCm );
+    return std::isfinite( v ) ? std::clamp( v, 2.0, 15.0 ) : 6.0;
+}
+
+void MoveCenterTabController::setAnkleLiftThresholdCm( double value )
+{
+    if ( !std::isfinite( value ) )
+    {
+        return;
+    }
+    value = std::clamp( value, 2.0, 15.0 );
+    if ( std::abs( value - ankleLiftThresholdCm() ) > 1e-4 )
+    {
+        settings::setSetting(
+            settings::DoubleSetting::PLAYSPACE_ankleLiftThresholdCm, value );
+        emit ankleLiftThresholdCmChanged( value );
+    }
+}
+
+double MoveCenterTabController::ankleAutoDetectMinDegPerSec() const
+{
+    const double v = settings::getSetting(
+        settings::DoubleSetting::PLAYSPACE_ankleAutoDetectMinDegPerSec );
+    return std::isfinite( v ) ? std::clamp( v, 4.0, 90.0 ) : 12.0;
+}
+
+void MoveCenterTabController::setAnkleAutoDetectMinDegPerSec( double value )
+{
+    if ( !std::isfinite( value ) )
+    {
+        return;
+    }
+    value = std::clamp( value, 4.0, 90.0 );
+    if ( std::abs( value - ankleAutoDetectMinDegPerSec() ) > 1e-4 )
+    {
+        settings::setSetting(
+            settings::DoubleSetting::PLAYSPACE_ankleAutoDetectMinDegPerSec,
+            value );
+        emit ankleAutoDetectMinDegPerSecChanged( value );
+    }
+}
+
+bool MoveCenterTabController::ankleDriverConnected() const
+{
+    return m_cachedAnkleDriverConnected;
+}
+
+QString MoveCenterTabController::ankleStatusSummary() const
+{
+    return m_cachedAnkleStatusSummary;
+}
+
+namespace
+{
+QString formatAnkleDeviceDisplay( const std::string& serial )
+{
+    if ( serial.empty() )
+    {
+        return QStringLiteral( "Auto (SteamVR Role)" );
+    }
+    const auto idx = findTrackedDeviceBySerial( serial );
+    if ( idx != vr::k_unTrackedDeviceIndexInvalid )
+    {
+        std::string model = ovr_system_wrapper::getStringTrackedProperty(
+                                static_cast<int>( idx ),
+                                vr::Prop_ModelNumber_String )
+                                .second;
+        if ( model.empty() )
+        {
+            model = ovr_system_wrapper::getDeviceName( static_cast<int>( idx ) );
+        }
+        return QString::fromStdString( model + " (" + serial + ")" );
+    }
+    return QString::fromStdString( serial + " (Offline)" );
+}
+} // namespace
+
+QString MoveCenterTabController::ankleWaistDevice() const
+{
+    return QString::fromStdString( settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleWaistDevice ) );
+}
+
+QString MoveCenterTabController::ankleLeftFootDevice() const
+{
+    return QString::fromStdString( settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleLeftFootDevice ) );
+}
+
+QString MoveCenterTabController::ankleRightFootDevice() const
+{
+    return QString::fromStdString( settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleRightFootDevice ) );
+}
+
+QString MoveCenterTabController::ankleWaistDeviceDisplay() const
+{
+    return formatAnkleDeviceDisplay( settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleWaistDevice ) );
+}
+
+QString MoveCenterTabController::ankleLeftFootDeviceDisplay() const
+{
+    return formatAnkleDeviceDisplay( settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleLeftFootDevice ) );
+}
+
+QString MoveCenterTabController::ankleRightFootDeviceDisplay() const
+{
+    return formatAnkleDeviceDisplay( settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleRightFootDevice ) );
+}
+
+void MoveCenterTabController::setAnkleWaistDevice( QString serial )
+{
+    const std::string s = serial.trimmed().toStdString();
+    if ( s != settings::getSetting(
+                  settings::StringSetting::PLAYSPACE_ankleWaistDevice ) )
+    {
+        settings::setSetting(
+            settings::StringSetting::PLAYSPACE_ankleWaistDevice, s );
+        emit ankleTrackerDevicesChanged();
+    }
+}
+
+void MoveCenterTabController::setAnkleLeftFootDevice( QString serial )
+{
+    const std::string s = serial.trimmed().toStdString();
+    if ( s != settings::getSetting(
+                  settings::StringSetting::PLAYSPACE_ankleLeftFootDevice ) )
+    {
+        settings::setSetting(
+            settings::StringSetting::PLAYSPACE_ankleLeftFootDevice, s );
+        emit ankleTrackerDevicesChanged();
+    }
+}
+
+void MoveCenterTabController::setAnkleRightFootDevice( QString serial )
+{
+    const std::string s = serial.trimmed().toStdString();
+    if ( s != settings::getSetting(
+                  settings::StringSetting::PLAYSPACE_ankleRightFootDevice ) )
+    {
+        settings::setSetting(
+            settings::StringSetting::PLAYSPACE_ankleRightFootDevice, s );
+        emit ankleTrackerDevicesChanged();
+    }
+}
+
+bool MoveCenterTabController::ankleShowTrackerLabels() const
+{
+    return m_ankleShowTrackerLabels;
+}
+
+void MoveCenterTabController::setAnkleShowTrackerLabels( bool value )
+{
+    if ( value != m_ankleShowTrackerLabels )
+    {
+        m_ankleShowTrackerLabels = value;
+        syncAnkleOverlayVisibility();
+        emit ankleShowTrackerLabelsChanged( value );
+    }
+}
+
+void MoveCenterTabController::syncAnkleOverlayVisibility()
+{
+    const bool visible = m_anklePickerIdentifyActive || m_ankleShowTrackerLabels;
+    m_ankleTrackerOverlay.setActive(
+        visible,
+        m_anklePickerIdentifyActive ? m_anklePickerSlot : std::string(),
+        m_anklePickerIdentifyActive ? m_anklePickerHighlightSerial
+                                    : std::string() );
+}
+
+void MoveCenterTabController::beginAnkleTrackerIdentify( QString slotRole,
+                                                         QString highlightSerial )
+{
+    m_anklePickerIdentifyActive = true;
+    m_anklePickerSlot = slotRole.toStdString();
+    m_anklePickerHighlightSerial = highlightSerial.trimmed().toStdString();
+    syncAnkleOverlayVisibility();
+}
+
+void MoveCenterTabController::setAnkleTrackerIdentifyHighlight(
+    QString highlightSerial )
+{
+    m_anklePickerHighlightSerial = highlightSerial.trimmed().toStdString();
+    syncAnkleOverlayVisibility();
+}
+
+void MoveCenterTabController::endAnkleTrackerIdentify()
+{
+    m_anklePickerIdentifyActive = false;
+    m_anklePickerSlot.clear();
+    m_anklePickerHighlightSerial.clear();
+    syncAnkleOverlayVisibility();
+}
+
+QVariantList MoveCenterTabController::getAnkleTrackerChoices()
+{
+    QVariantList result;
+    QVariantMap autoItem;
+    autoItem[QStringLiteral( "serial" )] = QString();
+    autoItem[QStringLiteral( "label" )] = QStringLiteral( "Auto (SteamVR Role)" );
+    result.append( autoItem );
+
+    if ( !vr::VRSystem() )
+    {
+        return result;
+    }
+
+    vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(
+        vr::TrackingUniverseStanding, 0.0f, poses, vr::k_unMaxTrackedDeviceCount );
+
+    auto appendClass = [&]( vr::ETrackedDeviceClass targetClass ) {
+        for ( vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount;
+              ++i )
+        {
+            if ( !vr::VRSystem()->IsTrackedDeviceConnected( i ) )
+            {
+                continue;
+            }
+            if ( vr::VRSystem()->GetTrackedDeviceClass( i ) != targetClass )
+            {
+                continue;
+            }
+            const std::string serial = trackedDeviceSerial( static_cast<int>( i ) );
+            if ( serial.empty() )
+            {
+                continue;
+            }
+            std::string model = ovr_system_wrapper::getStringTrackedProperty(
+                                    static_cast<int>( i ),
+                                    vr::Prop_ModelNumber_String )
+                                    .second;
+            if ( model.empty() )
+            {
+                model = ovr_system_wrapper::getDeviceName( static_cast<int>( i ) );
+            }
+            std::string role = ovr_system_wrapper::getStringTrackedProperty(
+                                   static_cast<int>( i ),
+                                   vr::Prop_ControllerType_String )
+                                   .second;
+            std::string roleTag;
+            if ( role.find( "waist" ) != std::string::npos )
+            {
+                roleTag = "Waist";
+            }
+            else if ( role.find( "left_foot" ) != std::string::npos )
+            {
+                roleTag = "Left Foot";
+            }
+            else if ( role.find( "right_foot" ) != std::string::npos )
+            {
+                roleTag = "Right Foot";
+            }
+            else if ( targetClass == vr::TrackedDeviceClass_Controller )
+            {
+                roleTag = "Controller";
+            }
+
+            QStringList meta;
+            if ( !roleTag.empty() )
+            {
+                meta.append( QString::fromStdString( roleTag ) );
+            }
+            if ( vr::VRSystem()->GetBoolTrackedDeviceProperty(
+                     i, vr::Prop_DeviceProvidesBatteryStatus_Bool ) )
+            {
+                const float bat = vr::VRSystem()->GetFloatTrackedDeviceProperty(
+                    i, vr::Prop_DeviceBatteryPercentage_Float );
+                if ( std::isfinite( bat ) )
+                {
+                    meta.append(
+                        QStringLiteral( "%1%" ).arg( std::clamp(
+                            static_cast<int>( std::round( bat * 100.0f ) ),
+                            0,
+                            100 ) ) );
+                }
+            }
+            const bool ok = poses[i].bPoseIsValid
+                            && poses[i].eTrackingResult
+                                   == vr::TrackingResult_Running_OK;
+            meta.append( ok ? QStringLiteral( "OK" ) : QStringLiteral( "Lost" ) );
+
+            QVariantMap item;
+            item[QStringLiteral( "serial" )] = QString::fromStdString( serial );
+            item[QStringLiteral( "label" )]
+                = QStringLiteral( "%1 (%2) [%3]" )
+                      .arg( QString::fromStdString( model ),
+                            QString::fromStdString( serial ),
+                            meta.join( QStringLiteral( " · " ) ) );
+            result.append( item );
+        }
+    };
+
+    appendClass( vr::TrackedDeviceClass_GenericTracker );
+    appendClass( vr::TrackedDeviceClass_Controller );
+    return result;
 }
 
 int MoveCenterTabController::frictionPercent() const
@@ -1473,6 +1957,8 @@ void MoveCenterTabController::modOffsetYaw( float value, bool notify )
 
 void MoveCenterTabController::shutdown()
 {
+    m_ankleTrackerOverlay.destroyAll();
+    m_ankleLockClient.shutdown();
     vr::VRChaperoneSetup()->RevertWorkingCopy();
 }
 
@@ -2406,6 +2892,7 @@ void MoveCenterTabController::smoothTurnLeft( bool smoothTurnLeftActive )
     {
         return;
     }
+    m_frameSmoothTurnDir = -1;
 
     // Activates every tick. smoothTurnRate() effectively becomes a
     // percentage of a degree per tick. A setting of 100 would equal 90
@@ -2430,6 +2917,7 @@ void MoveCenterTabController::smoothTurnRight( bool smoothTurnRightActive )
     {
         return;
     }
+    m_frameSmoothTurnDir = 1;
 
     // Activates every tick. smoothTurnRate() effectively becomes a
     // percentage of a degree per tick. A setting of 100 would equal 90
@@ -2461,6 +2949,7 @@ void MoveCenterTabController::updateStableTurn( StableTurnButton heldLeft,
     const int oneClickDelta = m_oneClickTurn.update(
         now, oneClickLeft, oneClickRight, oneClickTurnAngle() / duration, true, duration );
     const int delta = heldDelta + oneClickDelta;
+    m_frameStableTurnDeltaCdeg += delta;
     if ( delta != 0 )
     {
         int angle = ( m_rotation % 36000 + delta ) % 36000;
@@ -2798,6 +3287,10 @@ void MoveCenterTabController::updateHandTurn()
          || rotateHandId == vr::k_unTrackedDeviceIndexInvalid
          || rotateHandId >= vr::k_unMaxTrackedDeviceCount )
     {
+        if ( m_activeTurnHand != vr::TrackedControllerRole_Invalid )
+        {
+            m_frameSpaceTurnTrackingLost = true;
+        }
         if ( m_lastRotateHand != vr::TrackedControllerRole_Invalid )
         {
             m_lastHandQuaternion.w = k_quaternionInvalidValue;
@@ -2817,6 +3310,7 @@ void MoveCenterTabController::updateHandTurn()
     if ( !rotatePose->bPoseIsValid || !rotatePose->bDeviceIsConnected
          || rotatePose->eTrackingResult != vr::TrackingResult_Running_OK )
     {
+        m_frameSpaceTurnTrackingLost = true;
         m_lastRotateHand = m_activeTurnHand;
         return;
     }
@@ -2855,6 +3349,8 @@ void MoveCenterTabController::updateHandTurn()
 
             // Calculate yaw from quaternion.
             double handYawDiff = quaternion::getYaw( handDiffQuaternion );
+            m_frameSpaceTurnSampled = true;
+            m_frameSpaceTurnDeltaRad += handYawDiff;
 
             int newRotationAngleDeg = static_cast<int>(
                 round( handYawDiff * k_radiansToCentidegrees ) + m_rotation );
@@ -3670,6 +4166,194 @@ void MoveCenterTabController::eventLoopTick(
         m_dashWasOpenPreviousFrame = true;
     }
     updateSpace();
+    updateAnkleStabilizer( devicePoses );
+}
+
+void MoveCenterTabController::updateAnkleStabilizer(
+    const vr::TrackedDevicePose_t* devicePoses )
+{
+    const auto now = std::chrono::steady_clock::now();
+    const double dt
+        = m_hasLastAnkleUpdateTime
+              ? std::clamp(
+                  std::chrono::duration<double>( now - m_lastAnkleUpdateTime )
+                      .count(),
+                  1e-4,
+                  0.1 )
+              : ( 1.0 / 90.0 );
+    m_lastAnkleUpdateTime = now;
+    m_hasLastAnkleUpdateTime = true;
+
+    // Update hand SpaceTurn latch: survives comfort frame-skips, clears immediately on release/tracking loss
+    const unsigned comfortSkipFrames
+        = static_cast<unsigned>( turnComfortFactor() * turnComfortFactor() );
+    const bool spaceTurnHeld
+        = !parent->isDashboardVisible()
+          && ( m_activeTurnHand != vr::TrackedControllerRole_Invalid );
+    m_spaceTurnLatch.update( spaceTurnHeld,
+                             m_frameSpaceTurnTrackingLost,
+                             m_frameSpaceTurnSampled,
+                             m_frameSpaceTurnDeltaRad,
+                             dt,
+                             comfortSkipFrames );
+
+    // Read Standing floor transform for exact floor-up vector & auto-detect pure horizontal yaw
+    AnkleLockFrameInput ipcIn;
+    stablest::HorizontalSpaceTurnDetector::Output autoOut;
+    if ( vr::VRSystem() )
+    {
+        const vr::HmdMatrix34_t rawToStanding
+            = vr::VRSystem()->GetRawZeroPoseToStandingAbsoluteTrackingPose();
+        ipcIn.upVecRaw[0] = rawToStanding.m[1][0];
+        ipcIn.upVecRaw[1] = rawToStanding.m[1][1];
+        ipcIn.upVecRaw[2] = rawToStanding.m[1][2];
+        ipcIn.floorOffsetRaw = rawToStanding.m[1][3];
+        ipcIn.hasFloorBasis = true;
+
+        const vr::HmdMatrix34_t standingToRaw
+            = quaternion::invertRigid( rawToStanding );
+        const vr::HmdQuaternion_t qS2R
+            = quaternion::fromHmdMatrix34( standingToRaw );
+        const bool hasStaticTilt
+            = ( std::abs( m_pitch ) > 0.5f || std::abs( m_roll ) > 0.5f );
+        const bool activeTiltChange
+            = ( std::abs( m_pitch - m_prevAnklePitch ) > 0.05f
+                || std::abs( m_roll - m_prevAnkleRoll ) > 0.05f );
+        const double minAutoRad
+            = ankleAutoDetectMinDegPerSec() * M_PI / 180.0;
+        autoOut = m_horizontalAutoDetector.update(
+            { qS2R.w, qS2R.x, qS2R.y, qS2R.z },
+            dt,
+            hasStaticTilt || activeTiltChange,
+            minAutoRad );
+    }
+    m_prevAnklePitch = m_pitch;
+    m_prevAnkleRoll = m_roll;
+
+    int activeDir = 0; // -1 = Left Turn, +1 = Right Turn
+    double activeSpeedRad = 0.0;
+
+    if ( !parent->isDashboardVisible() )
+    {
+        if ( ankleTriggerStableTurn() && m_frameStableTurnDeltaCdeg != 0 )
+        {
+            activeDir = ( m_frameStableTurnDeltaCdeg > 0 ) ? 1 : -1;
+            activeSpeedRad
+                = std::abs( m_frameStableTurnDeltaCdeg * k_centidegreesToRadians )
+                  / dt;
+        }
+        else if ( ankleTriggerSmoothTurn() && m_frameSmoothTurnDir != 0 )
+        {
+            activeDir = m_frameSmoothTurnDir;
+            activeSpeedRad
+                = std::abs( smoothTurnRate() * k_centidegreesToRadians ) / dt;
+        }
+        else if ( ankleTriggerSpaceTurn() && m_spaceTurnLatch.direction() != 0 )
+        {
+            activeDir = m_spaceTurnLatch.direction();
+            activeSpeedRad = m_spaceTurnLatch.speedRad();
+        }
+        else if ( ankleTriggerAutoDetect() && autoOut.direction != 0 )
+        {
+            activeDir = autoOut.direction;
+            activeSpeedRad = std::abs( autoOut.yawSpeedRad );
+        }
+    }
+
+    const int policy = ankleFootPolicy();
+    bool lockL = false;
+    bool lockR = false;
+    if ( activeDir != 0 )
+    {
+        if ( policy == static_cast<int>( stablest::AnkleFootPolicy::SameSide ) )
+        {
+            lockL = ( activeDir < 0 );
+            lockR = ( activeDir > 0 );
+        }
+        else if ( policy
+                  == static_cast<int>( stablest::AnkleFootPolicy::OppositeSide ) )
+        {
+            lockL = ( activeDir > 0 );
+            lockR = ( activeDir < 0 );
+        }
+        else
+        {
+            lockL = true;
+            lockR = true;
+        }
+    }
+
+    ipcIn.enabled = ankleLockEnabled();
+    ipcIn.lockLeft = lockL;
+    ipcIn.lockRight = lockR;
+    ipcIn.filterMode
+        = static_cast<stablest::AnkleFilterMode>( ankleFilterMode() );
+    ipcIn.speedAdaptiveDamping = ankleSpeedAdaptive();
+    ipcIn.turnAngularSpeedRad = static_cast<float>( activeSpeedRad );
+    ipcIn.tauDampSeconds = static_cast<float>( ankleTauDamp() );
+    ipcIn.stopTimeoutSeconds = static_cast<float>( ankleStopTimeout() );
+    ipcIn.liftThresholdMeters
+        = static_cast<float>( ankleLiftThresholdCm() * 0.01 );
+
+    const std::string waistOverride = settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleWaistDevice );
+    const std::string leftOverride = settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleLeftFootDevice );
+    const std::string rightOverride = settings::getSetting(
+        settings::StringSetting::PLAYSPACE_ankleRightFootDevice );
+    ipcIn.waistSerialOverride = waistOverride;
+    ipcIn.leftFootSerialOverride = leftOverride;
+    ipcIn.rightFootSerialOverride = rightOverride;
+
+    m_ankleLockClient.writeFrame( ipcIn );
+    m_ankleTrackerOverlay.tick(
+        devicePoses, waistOverride, leftOverride, rightOverride );
+
+    // Clear per-frame trigger accumulators
+    m_frameStableTurnDeltaCdeg = 0;
+    m_frameSmoothTurnDir = 0;
+    m_frameSpaceTurnDeltaRad = 0.0;
+    m_frameSpaceTurnSampled = false;
+    m_frameSpaceTurnTrackingLost = false;
+
+    // Throttle QML telemetry updates to ~4 Hz
+    const auto tel = m_ankleLockClient.telemetry();
+    const bool connChanged
+        = ( tel.driverConnected != m_cachedAnkleDriverConnected );
+    if ( connChanged || !m_hasAnkleStatusEmit
+         || std::chrono::duration<double>( now - m_lastAnkleStatusEmit )
+                    .count()
+                >= 0.25 )
+    {
+        m_lastAnkleStatusEmit = now;
+        m_hasAnkleStatusEmit = true;
+        m_cachedAnkleDriverConnected = tel.driverConnected;
+
+        const QString drvText = tel.driverConnected
+                                    ? QStringLiteral( "Driver Active" )
+                                    : QStringLiteral( "Driver Not Loaded" );
+        const QString waistText
+            = tel.hasWaistTracker ? QStringLiteral( "Waist OK" )
+                                  : QStringLiteral( "Waist --" );
+        const QString lfText
+            = tel.hasLeftFootTracker
+                  ? QStringLiteral( "L:%1°" ).arg(
+                      QString::number( tel.leftCorrectionDeg, 'f', 1 ) )
+                  : QStringLiteral( "L:--" );
+        const QString rfText
+            = tel.hasRightFootTracker
+                  ? QStringLiteral( "R:%1°" ).arg(
+                      QString::number( tel.rightCorrectionDeg, 'f', 1 ) )
+                  : QStringLiteral( "R:--" );
+        const QString nextSummary
+            = QStringLiteral( "%1  |  %2  |  %3  %4" )
+                  .arg( drvText, waistText, lfText, rfText );
+        if ( connChanged || nextSummary != m_cachedAnkleStatusSummary )
+        {
+            m_cachedAnkleStatusSummary = nextSummary;
+            emit ankleStatusChanged();
+        }
+    }
 }
 
 } // namespace advsettings

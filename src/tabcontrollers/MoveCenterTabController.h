@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QVariantList>
 #include <QTimer>
 #include <openvr.h>
 #include <chrono>
@@ -10,6 +11,8 @@
 #include <qmath.h>
 #include "../utils/Matrix.h"
 #include "../utils/StableTurn.h"
+#include "../utils/AnkleLockClient.h"
+#include "../utils/AnkleTrackerOverlay.h"
 #include "../utils/FrameRateUtils.h"
 #include "../settings/settings_object.h"
 
@@ -125,6 +128,46 @@ class MoveCenterTabController : public QObject
                     setStableTurnDuration NOTIFY stableTurnDurationChanged )
     Q_PROPERTY( double oneClickTurnAngle READ oneClickTurnAngle WRITE
                     setOneClickTurnAngle NOTIFY oneClickTurnAngleChanged )
+    Q_PROPERTY( bool ankleLockEnabled READ ankleLockEnabled WRITE
+                    setAnkleLockEnabled NOTIFY ankleLockEnabledChanged )
+    Q_PROPERTY( bool ankleTriggerStableTurn READ ankleTriggerStableTurn WRITE
+                    setAnkleTriggerStableTurn NOTIFY ankleTriggerStableTurnChanged )
+    Q_PROPERTY( bool ankleTriggerSmoothTurn READ ankleTriggerSmoothTurn WRITE
+                    setAnkleTriggerSmoothTurn NOTIFY ankleTriggerSmoothTurnChanged )
+    Q_PROPERTY( bool ankleTriggerSpaceTurn READ ankleTriggerSpaceTurn WRITE
+                    setAnkleTriggerSpaceTurn NOTIFY ankleTriggerSpaceTurnChanged )
+    Q_PROPERTY( bool ankleTriggerAutoDetect READ ankleTriggerAutoDetect WRITE
+                    setAnkleTriggerAutoDetect NOTIFY ankleTriggerAutoDetectChanged )
+    Q_PROPERTY( bool ankleSpeedAdaptive READ ankleSpeedAdaptive WRITE
+                    setAnkleSpeedAdaptive NOTIFY ankleSpeedAdaptiveChanged )
+    Q_PROPERTY( int ankleFootPolicy READ ankleFootPolicy WRITE
+                    setAnkleFootPolicy NOTIFY ankleFootPolicyChanged )
+    Q_PROPERTY( int ankleFilterMode READ ankleFilterMode WRITE
+                    setAnkleFilterMode NOTIFY ankleFilterModeChanged )
+    Q_PROPERTY( double ankleTauDamp READ ankleTauDamp WRITE
+                    setAnkleTauDamp NOTIFY ankleTauDampChanged )
+    Q_PROPERTY( double ankleStopTimeout READ ankleStopTimeout WRITE
+                    setAnkleStopTimeout NOTIFY ankleStopTimeoutChanged )
+    Q_PROPERTY( double ankleLiftThresholdCm READ ankleLiftThresholdCm WRITE
+                    setAnkleLiftThresholdCm NOTIFY ankleLiftThresholdCmChanged )
+    Q_PROPERTY( double ankleAutoDetectMinDegPerSec READ ankleAutoDetectMinDegPerSec WRITE
+                    setAnkleAutoDetectMinDegPerSec NOTIFY ankleAutoDetectMinDegPerSecChanged )
+    Q_PROPERTY( bool ankleDriverConnected READ ankleDriverConnected NOTIFY ankleStatusChanged )
+    Q_PROPERTY( QString ankleStatusSummary READ ankleStatusSummary NOTIFY ankleStatusChanged )
+    Q_PROPERTY( QString ankleWaistDevice READ ankleWaistDevice WRITE
+                    setAnkleWaistDevice NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( QString ankleLeftFootDevice READ ankleLeftFootDevice WRITE
+                    setAnkleLeftFootDevice NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( QString ankleRightFootDevice READ ankleRightFootDevice WRITE
+                    setAnkleRightFootDevice NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( QString ankleWaistDeviceDisplay READ ankleWaistDeviceDisplay
+                    NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( QString ankleLeftFootDeviceDisplay READ ankleLeftFootDeviceDisplay
+                    NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( QString ankleRightFootDeviceDisplay READ ankleRightFootDeviceDisplay
+                    NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( bool ankleShowTrackerLabels READ ankleShowTrackerLabels WRITE
+                    setAnkleShowTrackerLabels NOTIFY ankleShowTrackerLabelsChanged )
     Q_PROPERTY( int frictionPercent READ frictionPercent WRITE
                     setFrictionPercent NOTIFY frictionPercentChanged )
     Q_PROPERTY( bool moveShortcutRight READ moveShortcutRight WRITE
@@ -387,6 +430,30 @@ private:
     void applyChaperoneResetData();
     // void saveUncommittedChaperone();
     void outputLogHmdMatrix( vr::HmdMatrix34_t hmdMatrix );
+    void updateAnkleStabilizer( const vr::TrackedDevicePose_t* devicePoses );
+    void syncAnkleOverlayVisibility();
+
+    AnkleLockClient m_ankleLockClient;
+    AnkleTrackerOverlay m_ankleTrackerOverlay;
+    bool m_ankleShowTrackerLabels = false;
+    bool m_anklePickerIdentifyActive = false;
+    std::string m_anklePickerSlot;
+    std::string m_anklePickerHighlightSerial;
+    stablest::HorizontalSpaceTurnDetector m_horizontalAutoDetector;
+    std::chrono::steady_clock::time_point m_lastAnkleUpdateTime{};
+    bool m_hasLastAnkleUpdateTime = false;
+    int m_frameStableTurnDeltaCdeg = 0;
+    int m_frameSmoothTurnDir = 0;
+    double m_frameSpaceTurnDeltaRad = 0.0;
+    bool m_frameSpaceTurnSampled = false;
+    bool m_frameSpaceTurnTrackingLost = false;
+    stablest::SpaceTurnLatch m_spaceTurnLatch;
+    float m_prevAnklePitch = 0.0f;
+    float m_prevAnkleRoll = 0.0f;
+    std::chrono::steady_clock::time_point m_lastAnkleStatusEmit{};
+    bool m_hasAnkleStatusEmit = false;
+    bool m_cachedAnkleDriverConnected = false;
+    QString m_cachedAnkleStatusSummary;
 
     std::vector<OffsetProfile> m_offsetProfiles;
 
@@ -420,6 +487,33 @@ public:
     double stableTurnRate() const;
     double stableTurnDuration() const;
     double oneClickTurnAngle() const;
+    bool ankleLockEnabled() const;
+    bool ankleTriggerStableTurn() const;
+    bool ankleTriggerSmoothTurn() const;
+    bool ankleTriggerSpaceTurn() const;
+    bool ankleTriggerAutoDetect() const;
+    bool ankleSpeedAdaptive() const;
+    int ankleFootPolicy() const;
+    int ankleFilterMode() const;
+    double ankleTauDamp() const;
+    double ankleStopTimeout() const;
+    double ankleLiftThresholdCm() const;
+    double ankleAutoDetectMinDegPerSec() const;
+    bool ankleDriverConnected() const;
+    QString ankleStatusSummary() const;
+    QString ankleWaistDevice() const;
+    QString ankleLeftFootDevice() const;
+    QString ankleRightFootDevice() const;
+    QString ankleWaistDeviceDisplay() const;
+    QString ankleLeftFootDeviceDisplay() const;
+    QString ankleRightFootDeviceDisplay() const;
+    bool ankleShowTrackerLabels() const;
+
+    Q_INVOKABLE QVariantList getAnkleTrackerChoices();
+    Q_INVOKABLE void beginAnkleTrackerIdentify( QString slotRole,
+                                                QString highlightSerial );
+    Q_INVOKABLE void setAnkleTrackerIdentifyHighlight( QString highlightSerial );
+    Q_INVOKABLE void endAnkleTrackerIdentify();
     int frictionPercent() const;
     bool moveShortcutRight() const;
     bool moveShortcutLeft() const;
@@ -523,6 +617,22 @@ public slots:
     void setStableTurnRate( double value );
     void setStableTurnDuration( double value );
     void setOneClickTurnAngle( double value );
+    void setAnkleLockEnabled( bool value );
+    void setAnkleTriggerStableTurn( bool value );
+    void setAnkleTriggerSmoothTurn( bool value );
+    void setAnkleTriggerSpaceTurn( bool value );
+    void setAnkleTriggerAutoDetect( bool value );
+    void setAnkleSpeedAdaptive( bool value );
+    void setAnkleFootPolicy( int value );
+    void setAnkleFilterMode( int value );
+    void setAnkleTauDamp( double value );
+    void setAnkleStopTimeout( double value );
+    void setAnkleLiftThresholdCm( double value );
+    void setAnkleAutoDetectMinDegPerSec( double value );
+    void setAnkleWaistDevice( QString serial );
+    void setAnkleLeftFootDevice( QString serial );
+    void setAnkleRightFootDevice( QString serial );
+    void setAnkleShowTrackerLabels( bool value );
     void setFrictionPercent( int value, bool notify = true );
 
     void setMoveShortcutRight( bool value, bool notify = true );
@@ -596,6 +706,21 @@ signals:
     void stableTurnRateChanged( double value );
     void stableTurnDurationChanged( double value );
     void oneClickTurnAngleChanged( double value );
+    void ankleLockEnabledChanged( bool value );
+    void ankleTriggerStableTurnChanged( bool value );
+    void ankleTriggerSmoothTurnChanged( bool value );
+    void ankleTriggerSpaceTurnChanged( bool value );
+    void ankleTriggerAutoDetectChanged( bool value );
+    void ankleSpeedAdaptiveChanged( bool value );
+    void ankleFootPolicyChanged( int value );
+    void ankleFilterModeChanged( int value );
+    void ankleTauDampChanged( double value );
+    void ankleStopTimeoutChanged( double value );
+    void ankleLiftThresholdCmChanged( double value );
+    void ankleAutoDetectMinDegPerSecChanged( double value );
+    void ankleStatusChanged();
+    void ankleTrackerDevicesChanged();
+    void ankleShowTrackerLabelsChanged( bool value );
     void frictionPercentChanged( int value );
     void moveShortcutRightChanged( bool value );
     void moveShortcutLeftChanged( bool value );

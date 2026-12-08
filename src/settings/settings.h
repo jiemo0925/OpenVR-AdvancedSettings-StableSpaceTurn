@@ -67,7 +67,13 @@ enum class BoolSetting
     ROTATION_autoturnShowNotification,
     // LAST_ENUMERATOR must always be set to the last value
     STEAMVR_perappBindEnabled,
-    LAST_ENUMERATOR = STEAMVR_perappBindEnabled,
+    PLAYSPACE_ankleLockEnabled,
+    PLAYSPACE_ankleTriggerStableTurn,
+    PLAYSPACE_ankleTriggerSmoothTurn,
+    PLAYSPACE_ankleTriggerSpaceTurn,
+    PLAYSPACE_ankleTriggerAutoDetect,
+    PLAYSPACE_ankleSpeedAdaptive,
+    LAST_ENUMERATOR = PLAYSPACE_ankleSpeedAdaptive,
 };
 
 enum class DoubleSetting
@@ -101,8 +107,12 @@ enum class DoubleSetting
     ROTATION_autoturnMinCordTangle,
     ROTATION_autoturnVestibularMotionRadius,
     ROTATION_autoturnViewRatchettingPercent,
+    PLAYSPACE_ankleTauDamp,
+    PLAYSPACE_ankleStopTimeout,
+    PLAYSPACE_ankleLiftThresholdCm,
+    PLAYSPACE_ankleAutoDetectMinDegPerSec,
     // LAST_ENUMERATOR must always be set to the last value
-    LAST_ENUMERATOR = ROTATION_autoturnViewRatchettingPercent,
+    LAST_ENUMERATOR = PLAYSPACE_ankleAutoDetectMinDegPerSec,
 };
 
 enum class StringSetting
@@ -122,9 +132,12 @@ enum class StringSetting
     PLAYSPACE_leftDragDevice,
     PLAYSPACE_rightDragDevice,
     PLAYSPACE_customDragDevice,
+    PLAYSPACE_ankleWaistDevice,
+    PLAYSPACE_ankleLeftFootDevice,
+    PLAYSPACE_ankleRightFootDevice,
 
     // LAST_ENUMERATOR must always be set to the last value
-    LAST_ENUMERATOR = PLAYSPACE_customDragDevice,
+    LAST_ENUMERATOR = PLAYSPACE_ankleRightFootDevice,
 };
 
 enum class IntSetting
@@ -144,7 +157,9 @@ enum class IntSetting
     ROTATION_autoturnLinearTurnSpeed,
     // LAST_ENUMERATOR must always be set to the last value
     ROTATION_autoturnMode,
-    LAST_ENUMERATOR = ROTATION_autoturnMode,
+    PLAYSPACE_ankleFootPolicy,
+    PLAYSPACE_ankleFilterMode,
+    LAST_ENUMERATOR = PLAYSPACE_ankleFilterMode,
 };
 
 std::string initializeAndGetSettingsPath();
