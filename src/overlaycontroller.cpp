@@ -915,6 +915,10 @@ void OverlayController::processMotionBindings()
     m_moveCenterTabController.snapTurnRight( m_actions.snapTurnRight() );
     m_moveCenterTabController.smoothTurnLeft( m_actions.smoothTurnLeft() );
     m_moveCenterTabController.smoothTurnRight( m_actions.smoothTurnRight() );
+    m_moveCenterTabController.updateStableTurn( m_actions.stableTurnLeft(),
+                                                m_actions.stableTurnRight(),
+                                                m_actions.oneClickTurnLeft(),
+                                                m_actions.oneClickTurnRight() );
     m_moveCenterTabController.xAxisLockToggle( m_actions.xAxisLockToggle() );
     m_moveCenterTabController.yAxisLockToggle( m_actions.yAxisLockToggle() );
     m_moveCenterTabController.zAxisLockToggle( m_actions.zAxisLockToggle() );

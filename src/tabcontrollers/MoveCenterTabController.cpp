@@ -43,6 +43,14 @@ namespace advsettings
 {
 void MoveCenterTabController::initStage1()
 {
+    // Legacy OneClick used the held-turn speed multiplied by the duration.
+    if ( settings::getSetting( settings::DoubleSetting::PLAYSPACE_oneClickTurnAngle ) == 0.0 )
+    {
+        const double legacyAngle = stableTurnRate() * stableTurnDuration();
+        settings::setSetting( settings::DoubleSetting::PLAYSPACE_oneClickTurnAngle,
+                              std::isfinite( legacyAngle ) && legacyAngle > 0.0
+                                  ? legacyAngle : 90.0 );
+    }
     // Must run before anything commits or edits the working copy
     // Mainly for logging don't need this anymore?
     //captureInitialPose();
@@ -600,6 +608,57 @@ int MoveCenterTabController::smoothTurnRate() const
 {
     return settings::getSetting(
         settings::IntSetting::PLAYSPACE_smoothTurnRate );
+}
+
+double MoveCenterTabController::stableTurnRate() const
+{
+    const double value = settings::getSetting(
+        settings::DoubleSetting::PLAYSPACE_stableTurnRate );
+    return std::isfinite( value ) && value > 0.0 ? value : 90.0;
+}
+
+void MoveCenterTabController::setStableTurnRate( double value )
+{
+    if ( std::isfinite( value ) && value > 0.0 && value != stableTurnRate() )
+    {
+        settings::setSetting( settings::DoubleSetting::PLAYSPACE_stableTurnRate,
+                              value );
+        emit stableTurnRateChanged( value );
+    }
+}
+
+double MoveCenterTabController::stableTurnDuration() const
+{
+    const double value = settings::getSetting(
+        settings::DoubleSetting::PLAYSPACE_stableTurnDuration );
+    return std::isfinite( value ) && value > 0.0 ? value : 1.0;
+}
+
+void MoveCenterTabController::setStableTurnDuration( double value )
+{
+    if ( std::isfinite( value ) && value > 0.0 && value != stableTurnDuration() )
+    {
+        settings::setSetting(
+            settings::DoubleSetting::PLAYSPACE_stableTurnDuration, value );
+        emit stableTurnDurationChanged( value );
+    }
+}
+
+double MoveCenterTabController::oneClickTurnAngle() const
+{
+    const double value
+        = settings::getSetting( settings::DoubleSetting::PLAYSPACE_oneClickTurnAngle );
+    return std::isfinite( value ) && value > 0.0 ? value : 90.0;
+}
+
+void MoveCenterTabController::setOneClickTurnAngle( double value )
+{
+    if ( std::isfinite( value ) && value > 0.0 && value != oneClickTurnAngle() )
+    {
+        settings::setSetting( settings::DoubleSetting::PLAYSPACE_oneClickTurnAngle,
+                              value );
+        emit oneClickTurnAngleChanged( value );
+    }
 }
 
 int MoveCenterTabController::frictionPercent() const
@@ -1419,6 +1478,7 @@ void MoveCenterTabController::shutdown()
 
 void MoveCenterTabController::incomingZeroReset()
 {
+    m_oneClickTurn.cancel();
     const uint64_t currentUniverse
         = vr::VRSystem()->GetUint64TrackedDeviceProperty(
             vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_CurrentUniverseId_Uint64 );
@@ -1527,6 +1587,8 @@ void MoveCenterTabController::returnFromOrigin()
 //do same thing as zerooffsets....
 void MoveCenterTabController::reset()
 {
+    m_stableTurn.cancel();
+    m_oneClickTurn.cancel();
     if ( !m_chaperoneBasisAcquired )
     {
         qWarning() << "WARNING: Attempted reset offsets before chaperone "
@@ -2257,6 +2319,7 @@ void MoveCenterTabController::resetOffsets( bool resetOffsetsJustPressed )
     // of keyboard input.
     if ( resetOffsetsJustPressed )
     {
+        m_oneClickTurn.cancel();
         m_offsetX = 0.0f;
         m_offsetY = 0.0f;
         m_offsetZ = 0.0f;
@@ -2383,6 +2446,34 @@ void MoveCenterTabController::smoothTurnRight( bool smoothTurnRightActive )
     }
 
     setRotation( newRotationAngleDeg );
+}
+
+void MoveCenterTabController::updateStableTurn( StableTurnButton heldLeft,
+                                               StableTurnButton heldRight,
+                                               StableTurnButton oneClickLeft,
+                                               StableTurnButton oneClickRight )
+{
+    const auto now = StableTurn::Clock::now();
+    const double rate = stableTurnRate();
+    const int heldDelta
+        = m_stableTurn.update( now, heldLeft, heldRight, rate, false, 0.0 );
+    const double duration = stableTurnDuration();
+    const int oneClickDelta = m_oneClickTurn.update(
+        now, oneClickLeft, oneClickRight, oneClickTurnAngle() / duration, true, duration );
+    const int delta = heldDelta + oneClickDelta;
+    if ( delta != 0 )
+    {
+        int angle = ( m_rotation % 36000 + delta ) % 36000;
+        if ( angle > 18000 )
+        {
+            angle -= 36000;
+        }
+        else if ( angle < -18000 )
+        {
+            angle += 36000;
+        }
+        setRotation( angle );
+    }
 }
 
 void MoveCenterTabController::xAxisLockToggle( bool xAxisLockToggleJustPressed )

@@ -12,7 +12,11 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_VS_INCLUDE_INSTALL_TO_DEFAULT_BUILD 1)
 
 
-find_package(Qt6 REQUIRED COMPONENTS Gui Multimedia Qml Quick WebSockets Widgets QuickControls2 Svg GuiPrivate LinguistTools)
+find_package(Qt6 REQUIRED COMPONENTS Gui Multimedia Qml Quick WebSockets Widgets QuickControls2 Svg LinguistTools)
+# Older Qt 6 releases export GuiPrivate from Gui itself.
+if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
 find_package(Vulkan REQUIRED)
 
 # I18N_TRANSLATED_LANGUAGES must match the languageModel in src/res/qml/common/mainwidget.qml
@@ -189,6 +193,7 @@ set(QML_FILERC
     src/res/qml/rotation_page/space_turn/SpaceTurnGroupBox.qml
     src/res/qml/rotation_page/rotate_space/RotateSpaceGroupBox.qml
     src/res/qml/rotation_page/RotationPage.qml
+    src/res/qml/rotation_page/StableTurnGroupBox.qml
     src/res/qml/video_page/brightness/BrightnessGroupBox.qml
     src/res/qml/video_page/profiles/VideoProfileGroupBox.qml
     src/res/qml/video_page/overlaycolorbright/OverlayMethodGroupBox.qml
@@ -645,11 +650,11 @@ if (WIN32)
         OUTPUT_SCRIPT deploy_script
         NO_TRANSLATIONS
         NO_COMPILER_RUNTIME
-        EXCLUDE_PLUGINS ${DEPLOY_EXCLUDED_IMAGE_PLUGINS}
-        EXCLUDE_PLUGIN_TYPES ${DEPLOY_EXCLUDED_PLUGIN_TYPES}
         DEPLOY_TOOL_OPTIONS
             --qmldir "${CMAKE_SOURCE_DIR}/src/res/qml"
             --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler
+            --skip-plugin-types "${WINDEPLOYQT_SKIP_PLUGIN_TYPES}"
+            --exclude-plugins "${WINDEPLOYQT_EXCLUDE_PLUGINS}"
     )
 elseif (UNIX AND NOT APPLE AND CMAKE_CROSSCOMPILING)
     # Qt refuses to deploy cross-compiled Linux builds (e.g. the arm64 presets),

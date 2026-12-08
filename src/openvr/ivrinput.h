@@ -5,6 +5,7 @@
 #include "ivrinput_manifest.h"
 #include "ivrinput_action_set.h"
 #include "ivrinput_input_source.h"
+#include "../utils/StableTurn.h"
 #include <array>
 #include <atomic>
 
@@ -53,6 +54,10 @@ namespace action_keys
     constexpr auto snapTurnRight = "/actions/motion/in/SnapTurnRight";
     constexpr auto smoothTurnLeft = "/actions/motion/in/SmoothTurnLeft";
     constexpr auto smoothTurnRight = "/actions/motion/in/SmoothTurnRight";
+    constexpr auto stableTurnLeft = "/actions/motion/in/StableTurnLeft";
+    constexpr auto stableTurnRight = "/actions/motion/in/StableTurnRight";
+    constexpr auto oneClickTurnLeft = "/actions/motion/in/OneClickTurnLeft";
+    constexpr auto oneClickTurnRight = "/actions/motion/in/OneClickTurnRight";
     constexpr auto autoTurnToggle = "/actions/motion/in/AutoTurnToggle";
 
     constexpr auto xAxisLockToggle = "/actions/misc/in/XAxisLockToggle";
@@ -162,6 +167,10 @@ public:
     bool snapTurnRight();
     bool smoothTurnLeft();
     bool smoothTurnRight();
+    advsettings::StableTurnButton stableTurnLeft();
+    advsettings::StableTurnButton stableTurnRight();
+    advsettings::StableTurnButton oneClickTurnLeft();
+    advsettings::StableTurnButton oneClickTurnRight();
     bool autoTurnToggle();
     bool xAxisLockToggle();
     bool yAxisLockToggle();
@@ -249,6 +258,10 @@ private:
     DigitalAction m_snapTurnRight;
     DigitalAction m_smoothTurnLeft;
     DigitalAction m_smoothTurnRight;
+    DigitalAction m_stableTurnLeft;
+    DigitalAction m_stableTurnRight;
+    DigitalAction m_oneClickTurnLeft;
+    DigitalAction m_oneClickTurnRight;
     DigitalAction m_autoTurnToggle;
     DigitalAction m_xAxisLockToggle;
     DigitalAction m_yAxisLockToggle;

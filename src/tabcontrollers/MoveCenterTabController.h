@@ -9,6 +9,7 @@
 #include <vector>
 #include <qmath.h>
 #include "../utils/Matrix.h"
+#include "../utils/StableTurn.h"
 #include "../utils/FrameRateUtils.h"
 #include "../settings/settings_object.h"
 
@@ -118,6 +119,12 @@ class MoveCenterTabController : public QObject
                     NOTIFY snapTurnAngleChanged )
     Q_PROPERTY( int smoothTurnRate READ smoothTurnRate WRITE setSmoothTurnRate
                     NOTIFY smoothTurnRateChanged )
+    Q_PROPERTY( double stableTurnRate READ stableTurnRate WRITE setStableTurnRate
+                    NOTIFY stableTurnRateChanged )
+    Q_PROPERTY( double stableTurnDuration READ stableTurnDuration WRITE
+                    setStableTurnDuration NOTIFY stableTurnDurationChanged )
+    Q_PROPERTY( double oneClickTurnAngle READ oneClickTurnAngle WRITE
+                    setOneClickTurnAngle NOTIFY oneClickTurnAngleChanged )
     Q_PROPERTY( int frictionPercent READ frictionPercent WRITE
                     setFrictionPercent NOTIFY frictionPercentChanged )
     Q_PROPERTY( bool moveShortcutRight READ moveShortcutRight WRITE
@@ -210,6 +217,8 @@ private:
     float m_oldPitch = 0.0f;
     float m_oldYaw = 0.0f;
     int m_rotation = 0;
+    StableTurn m_stableTurn;
+    StableTurn m_oneClickTurn;
     int m_oldRotation = 0;
     int m_tempRotation = 0;
     bool m_moveShortcutRightPressed = false;
@@ -408,6 +417,9 @@ public:
     int tempRotation() const;
     int snapTurnAngle() const;
     int smoothTurnRate() const;
+    double stableTurnRate() const;
+    double stableTurnDuration() const;
+    double oneClickTurnAngle() const;
     int frictionPercent() const;
     bool moveShortcutRight() const;
     bool moveShortcutLeft() const;
@@ -486,6 +498,8 @@ public:
     void snapTurnRight( bool snapTurnRightJustPressed );
     void smoothTurnLeft( bool smoothTurnLeftActive );
     void smoothTurnRight( bool smoothTurnRightActive );
+    void updateStableTurn( StableTurnButton heldLeft, StableTurnButton heldRight,
+                           StableTurnButton oneClickLeft, StableTurnButton oneClickRight );
     void xAxisLockToggle( bool xAxisLockToggleJustPressed );
     void yAxisLockToggle( bool yAxisLockToggleJustPressed );
     void zAxisLockToggle( bool zAxisLockToggleJustPressed );
@@ -506,6 +520,9 @@ public slots:
     void setTempRotation( int value, bool notify = true );
     void setSnapTurnAngle( int value, bool notify = true );
     void setSmoothTurnRate( int value, bool notify = true );
+    void setStableTurnRate( double value );
+    void setStableTurnDuration( double value );
+    void setOneClickTurnAngle( double value );
     void setFrictionPercent( int value, bool notify = true );
 
     void setMoveShortcutRight( bool value, bool notify = true );
@@ -576,6 +593,9 @@ signals:
     void tempRotationChanged( int value );
     void snapTurnAngleChanged( int value );
     void smoothTurnRateChanged( int value );
+    void stableTurnRateChanged( double value );
+    void stableTurnDurationChanged( double value );
+    void oneClickTurnAngleChanged( double value );
     void frictionPercentChanged( int value );
     void moveShortcutRightChanged( bool value );
     void moveShortcutLeftChanged( bool value );

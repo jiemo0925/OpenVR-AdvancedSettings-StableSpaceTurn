@@ -137,6 +137,10 @@ SteamIVRInput::SteamIVRInput()
       m_snapTurnRight( action_keys::snapTurnRight ),
       m_smoothTurnLeft( action_keys::smoothTurnLeft ),
       m_smoothTurnRight( action_keys::smoothTurnRight ),
+      m_stableTurnLeft( action_keys::stableTurnLeft ),
+      m_stableTurnRight( action_keys::stableTurnRight ),
+      m_oneClickTurnLeft( action_keys::oneClickTurnLeft ),
+      m_oneClickTurnRight( action_keys::oneClickTurnRight ),
       m_autoTurnToggle( action_keys::autoTurnToggle ),
       m_xAxisLockToggle( action_keys::xAxisLockToggle ),
       m_yAxisLockToggle( action_keys::yAxisLockToggle ),
@@ -327,6 +331,34 @@ bool SteamIVRInput::smoothTurnRight()
 {
     return isDigitalActionActivatedConstant( m_smoothTurnRight );
 }
+
+static advsettings::StableTurnButton stableTurnButton( DigitalAction& action )
+{
+    const auto data = getDigitalActionData( action );
+    return { data.bActive && data.bState,
+             data.bActive && data.bChanged ? -double( data.fUpdateTime ) : 0.0 };
+}
+
+advsettings::StableTurnButton SteamIVRInput::stableTurnLeft()
+{
+    return stableTurnButton( m_stableTurnLeft );
+}
+
+advsettings::StableTurnButton SteamIVRInput::stableTurnRight()
+{
+    return stableTurnButton( m_stableTurnRight );
+}
+
+advsettings::StableTurnButton SteamIVRInput::oneClickTurnLeft()
+{
+    return stableTurnButton( m_oneClickTurnLeft );
+}
+
+advsettings::StableTurnButton SteamIVRInput::oneClickTurnRight()
+{
+    return stableTurnButton( m_oneClickTurnRight );
+}
+
 bool SteamIVRInput::autoTurnToggle()
 {
     return isDigitalActionActivatedOnce( m_autoTurnToggle );

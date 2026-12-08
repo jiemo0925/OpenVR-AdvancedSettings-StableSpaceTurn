@@ -76,6 +76,9 @@ enum class DoubleSetting
     PLAYSPACE_gravityStrength,
     PLAYSPACE_flingStrength,
     PLAYSPACE_dragMult,
+    PLAYSPACE_stableTurnRate,
+    PLAYSPACE_stableTurnDuration,
+    PLAYSPACE_oneClickTurnAngle,
 
     APPLICATION_appVolume,
 
