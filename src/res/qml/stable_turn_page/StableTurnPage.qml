@@ -60,6 +60,34 @@ MyStackViewPage {
 
                 LineSeparator {}
 
+                RowLayout {
+                    Layout.preferredHeight: groupBoxRowHeight
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    MyText { text: qsTr("Tracker Driver") }
+
+                    MyComboBox {
+                        objectName: "ankleDriverCombo"
+                        Layout.preferredWidth: 210
+                        model: ["SteamVR", "OpenHouse"]
+                        currentIndex: MoveCenterTabController.ankleDriverMode
+                        onActivated: function(index) {
+                            MoveCenterTabController.ankleDriverMode = index
+                        }
+                    }
+
+                    MyText {
+                        Layout.fillWidth: true
+                        color: "#b2bdca"
+                        font.pointSize: 14
+                        elide: Text.ElideRight
+                        text: qsTr("Match your installed driver. Only affects ankle stabilization.")
+                    }
+                }
+
+                LineSeparator {}
+
                 // Row 2: Trigger sources (StableTurn/OneClick, SmoothTurn, SpaceTurn)
                 RowLayout {
                     Layout.preferredHeight: groupBoxRowHeight
@@ -205,7 +233,7 @@ MyStackViewPage {
                     MyText {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        color: MoveCenterTabController.ankleWaistDevice.length > 0 ? "#ffffff" : "#9aa3ad"
+                        color: MoveCenterTabController.ankleWaistConnected ? "#ffffff" : "#9aa3ad"
                         text: MoveCenterTabController.ankleWaistDeviceDisplay
                     }
 
@@ -244,7 +272,7 @@ MyStackViewPage {
                     MyText {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        color: MoveCenterTabController.ankleLeftFootDevice.length > 0 ? "#ffffff" : "#9aa3ad"
+                        color: MoveCenterTabController.ankleLeftFootConnected ? "#ffffff" : "#9aa3ad"
                         text: MoveCenterTabController.ankleLeftFootDeviceDisplay
                     }
 
@@ -283,7 +311,7 @@ MyStackViewPage {
                     MyText {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        color: MoveCenterTabController.ankleRightFootDevice.length > 0 ? "#ffffff" : "#9aa3ad"
+                        color: MoveCenterTabController.ankleRightFootConnected ? "#ffffff" : "#9aa3ad"
                         text: MoveCenterTabController.ankleRightFootDeviceDisplay
                     }
 
@@ -355,7 +383,42 @@ MyStackViewPage {
 
                 LineSeparator {}
 
-                // Row 2: Stop timeout fallback
+                RowLayout {
+                    Layout.preferredHeight: groupBoxRowHeight
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    MyText {
+                        text: qsTr("Max Correction (°)")
+                        Layout.preferredWidth: 210
+                    }
+
+                    MySlider {
+                        objectName: "ankleMaxCorrectionSlider"
+                        Layout.fillWidth: true
+                        from: 10
+                        to: 180
+                        stepSize: 1
+                        value: MoveCenterTabController.ankleMaxCorrectionDeg
+                        onMoved: MoveCenterTabController.ankleMaxCorrectionDeg = Math.round(value)
+                    }
+
+                    MyText {
+                        Layout.preferredWidth: 64
+                        horizontalAlignment: Text.AlignRight
+                        text: MoveCenterTabController.ankleMaxCorrectionDeg + "°"
+                    }
+
+                    MyPushButton {
+                        Layout.preferredWidth: 120
+                        text: qsTr("Reset")
+                        onClicked: MoveCenterTabController.ankleMaxCorrectionDeg = 90
+                    }
+                }
+
+                LineSeparator {}
+
+                // Row 3: Stop timeout fallback
                 RowLayout {
                     Layout.preferredHeight: groupBoxRowHeight
                     Layout.fillWidth: true
@@ -384,7 +447,7 @@ MyStackViewPage {
 
                 LineSeparator {}
 
-                // Row 3: Lift height threshold
+                // Row 4: Lift height threshold
                 RowLayout {
                     Layout.preferredHeight: groupBoxRowHeight
                     Layout.fillWidth: true
@@ -413,7 +476,7 @@ MyStackViewPage {
 
                 LineSeparator {}
 
-                // Row 4: Auto-detect yaw speed threshold
+                // Row 5: Auto-detect yaw speed threshold
                 RowLayout {
                     Layout.preferredHeight: groupBoxRowHeight
                     Layout.fillWidth: true

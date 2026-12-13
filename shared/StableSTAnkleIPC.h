@@ -8,6 +8,12 @@ constexpr uint32_t k_ankleIpcMagic = 0x5354414Bu; // 'STAK'
 constexpr uint32_t k_ankleIpcVersion = 1u;
 constexpr wchar_t k_ankleIpcMappingName[] = L"Local\\StableST_AnkleLock_IPC_v1";
 
+enum class AnkleDriverMode : uint8_t
+{
+    SteamVR = 0,  // angular velocity in driver space
+    OpenHouse = 1, // angular velocity in local IMU space
+};
+
 enum class AnkleFilterMode : uint8_t
 {
     Off = 0,
@@ -31,7 +37,7 @@ struct AnkleLockIPC
     uint32_t magic;
     uint32_t version;
     volatile uint32_t seq;          // Seqlock sequence counter written by overlay
-    volatile uint32_t heartbeat;    // Incremented every overlay tick; >250ms stall -> passthrough
+    volatile uint32_t heartbeat;    // Incremented every overlay tick; 300ms stall -> decay
 
     // Tracked device indices resolved by overlay (-1 = unavailable/unassigned)
     int32_t waistDeviceIndex;
@@ -49,14 +55,15 @@ struct AnkleLockIPC
     float tauDampSeconds;           // Relative-to-waist damping time constant (s), e.g. 1.0
     float stopTimeoutSeconds;       // Fallback slow-release timeout if foot stays planted (s), e.g. 1.8
     float liftThresholdMeters;      // Height above local floor baseline to consider foot lifted (m), e.g. 0.06
-    float maxCorrectionRad;         // Soft clamp on accumulated yaw correction (rad), e.g. 65 deg
+    float maxCorrectionRad;         // Accumulated yaw limit in radians (10-180 deg, default 90)
 
     // Standing floor Up vector and offset expressed in SteamVR Raw tracking space:
     //   heightAboveStandingFloor = dot(upVecRaw, posRaw) + floorOffsetRaw
     float upVecRaw[3];
     float floorOffsetRaw;
     uint8_t hasFloorBasis;          // 1 if upVecRaw/floorOffsetRaw are valid
-    uint8_t reserved[3];
+    AnkleDriverMode driverMode;     // First reserved byte in v1. Zero retains the original convention.
+    uint8_t reserved[2];
 
     // Driver -> Overlay telemetry (written only by driver_stablest_ankle.dll)
     volatile uint32_t driverHeartbeat;

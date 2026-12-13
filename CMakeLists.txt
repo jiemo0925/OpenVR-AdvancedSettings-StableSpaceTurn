@@ -115,6 +115,7 @@ set(HEADERS
     src/tabcontrollers/UtilitiesTabController.h
     src/tabcontrollers/VideoTabController.h
     src/utils/AnkleLockClient.h
+    src/utils/AnkleTrackerScan.h
     src/utils/AnkleTrackerOverlay.h
     src/utils/ChaperoneUtils.h
     shared/AnkleYawFilter.h
@@ -770,6 +771,10 @@ if (BUILD_TESTING)
         shared/StableSTAnkleIPC.h
     )
     add_test(NAME ankle_filter_test COMMAND ankle_filter_test)
+
+    add_executable(ankle_tracker_test test/stable_turn/ankle_tracker_test.cpp)
+    target_include_directories(ankle_tracker_test PRIVATE third-party/openvr/headers)
+    add_test(NAME ankle_tracker_test COMMAND ankle_tracker_test)
 endif ()
 
 if (WIN32)

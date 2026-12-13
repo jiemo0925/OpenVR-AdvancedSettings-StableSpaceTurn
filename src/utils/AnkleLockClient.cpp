@@ -6,41 +6,12 @@
 #    include <windows.h>
 #endif
 
-#include <algorithm>
-#include <cctype>
+#include <utility>
 #include <cstring>
 #include <string>
 
 namespace advsettings
 {
-namespace
-{
-std::string toLowerAscii( std::string s )
-{
-    std::transform( s.begin(), s.end(), s.begin(), []( unsigned char ch ) {
-        return static_cast<char>( std::tolower( ch ) );
-    } );
-    return s;
-}
-
-std::string getTrackedStringProperty( vr::TrackedDeviceIndex_t idx,
-                                      vr::ETrackedDeviceProperty prop )
-{
-    if ( !vr::VRSystem() )
-    {
-        return {};
-    }
-    vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-    char buf[256] = {};
-    const uint32_t len = vr::VRSystem()->GetStringTrackedDeviceProperty(
-        idx, prop, buf, static_cast<uint32_t>( sizeof( buf ) ), &err );
-    if ( err != vr::TrackedProp_Success || len == 0 )
-    {
-        return {};
-    }
-    return std::string( buf );
-}
-} // namespace
 
 AnkleLockClient::~AnkleLockClient()
 {
@@ -89,6 +60,7 @@ void AnkleLockClient::init()
 
 void AnkleLockClient::shutdown()
 {
+    m_hasRoleScan = false;
 #ifdef _WIN32
     if ( m_ipc )
     {
@@ -132,91 +104,17 @@ void AnkleLockClient::refreshTrackerRoles(
     m_lastLeftFootSerial = leftFootSerial;
     m_lastRightFootSerial = rightFootSerial;
 
-    m_waistIdx = -1;
-    m_leftFootIdx = -1;
-    m_rightFootIdx = -1;
-
-    if ( !vr::VRSystem() )
+    auto next = AnkleTrackerScan::read( vr::VRSystem(), waistSerial, leftFootSerial, rightFootSerial );
+    if ( next != m_trackers )
     {
-        return;
-    }
-
-    // Pass 1: Resolve explicit manual serial overrides across all connected tracked devices
-    if ( !waistSerial.empty() || !leftFootSerial.empty() || !rightFootSerial.empty() )
-    {
-        for ( vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i )
-        {
-            if ( !vr::VRSystem()->IsTrackedDeviceConnected( i ) )
-            {
-                continue;
-            }
-            const auto devClass = vr::VRSystem()->GetTrackedDeviceClass( i );
-            if ( devClass != vr::TrackedDeviceClass_GenericTracker
-                 && devClass != vr::TrackedDeviceClass_Controller )
-            {
-                continue;
-            }
-            const std::string serial
-                = getTrackedStringProperty( i, vr::Prop_SerialNumber_String );
-            if ( serial.empty() )
-            {
-                continue;
-            }
-            if ( !waistSerial.empty() && m_waistIdx < 0 && serial == waistSerial )
-            {
-                m_waistIdx = static_cast<int32_t>( i );
-            }
-            if ( !leftFootSerial.empty() && m_leftFootIdx < 0
-                 && serial == leftFootSerial )
-            {
-                m_leftFootIdx = static_cast<int32_t>( i );
-            }
-            if ( !rightFootSerial.empty() && m_rightFootIdx < 0
-                 && serial == rightFootSerial )
-            {
-                m_rightFootIdx = static_cast<int32_t>( i );
-            }
-        }
-    }
-
-    // Pass 2: Auto-resolve any unassigned (empty override) slot by SteamVR tracker role
-    for ( vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i )
-    {
-        if ( !vr::VRSystem()->IsTrackedDeviceConnected( i ) )
-        {
-            continue;
-        }
-        if ( vr::VRSystem()->GetTrackedDeviceClass( i )
-             != vr::TrackedDeviceClass_GenericTracker )
-        {
-            continue;
-        }
-        const std::string ctrlType
-            = toLowerAscii( getTrackedStringProperty( i, vr::Prop_ControllerType_String ) );
-        if ( ctrlType.empty() )
-        {
-            continue;
-        }
-        if ( waistSerial.empty() && m_waistIdx < 0
-             && ctrlType.find( "waist" ) != std::string::npos )
-        {
-            m_waistIdx = static_cast<int32_t>( i );
-        }
-        else if ( leftFootSerial.empty() && m_leftFootIdx < 0
-                  && ctrlType.find( "left_foot" ) != std::string::npos )
-        {
-            m_leftFootIdx = static_cast<int32_t>( i );
-        }
-        else if ( rightFootSerial.empty() && m_rightFootIdx < 0
-                  && ctrlType.find( "right_foot" ) != std::string::npos )
-        {
-            m_rightFootIdx = static_cast<int32_t>( i );
-        }
+        m_trackers = std::move( next );
+        m_telemetry.trackersChanged = true;
     }
 }
 
 void AnkleLockClient::writeFrame( const AnkleLockFrameInput& input )
 {
+    m_telemetry.trackersChanged = false;
     const auto now = std::chrono::steady_clock::now();
     refreshTrackerRoles( now,
                          input.waistSerialOverride,
@@ -228,9 +126,9 @@ void AnkleLockClient::writeFrame( const AnkleLockFrameInput& input )
         init();
     }
 
-    m_telemetry.hasWaistTracker = ( m_waistIdx >= 0 );
-    m_telemetry.hasLeftFootTracker = ( m_leftFootIdx >= 0 );
-    m_telemetry.hasRightFootTracker = ( m_rightFootIdx >= 0 );
+    m_telemetry.hasWaistTracker = ( m_trackers.waist.index >= 0 );
+    m_telemetry.hasLeftFootTracker = ( m_trackers.left.index >= 0 );
+    m_telemetry.hasRightFootTracker = ( m_trackers.right.index >= 0 );
 
 #ifdef _WIN32
     if ( !m_ipc )
@@ -246,9 +144,9 @@ void AnkleLockClient::writeFrame( const AnkleLockFrameInput& input )
     m_ipc->magic = stablest::k_ankleIpcMagic;
     m_ipc->version = stablest::k_ankleIpcVersion;
     m_ipc->heartbeat = ++m_heartbeat;
-    m_ipc->waistDeviceIndex = m_waistIdx;
-    m_ipc->leftFootDeviceIndex = m_leftFootIdx;
-    m_ipc->rightFootDeviceIndex = m_rightFootIdx;
+    m_ipc->waistDeviceIndex = m_trackers.waist.index;
+    m_ipc->leftFootDeviceIndex = m_trackers.left.index;
+    m_ipc->rightFootDeviceIndex = m_trackers.right.index;
     m_ipc->lockLeft = ( input.enabled && input.lockLeft ) ? 1u : 0u;
     m_ipc->lockRight = ( input.enabled && input.lockRight ) ? 1u : 0u;
     m_ipc->filterMode = input.enabled
@@ -259,12 +157,13 @@ void AnkleLockClient::writeFrame( const AnkleLockFrameInput& input )
     m_ipc->tauDampSeconds = input.tauDampSeconds;
     m_ipc->stopTimeoutSeconds = input.stopTimeoutSeconds;
     m_ipc->liftThresholdMeters = input.liftThresholdMeters;
-    m_ipc->maxCorrectionRad = 1.134464f; // ~65 deg safety clamp
+    m_ipc->maxCorrectionRad = input.maxCorrectionRad;
     m_ipc->upVecRaw[0] = input.upVecRaw[0];
     m_ipc->upVecRaw[1] = input.upVecRaw[1];
     m_ipc->upVecRaw[2] = input.upVecRaw[2];
     m_ipc->floorOffsetRaw = input.floorOffsetRaw;
     m_ipc->hasFloorBasis = input.hasFloorBasis ? 1u : 0u;
+    m_ipc->driverMode = input.driverMode;
 
     MemoryBarrier();
     m_ipc->seq = nextSeq + 1u;

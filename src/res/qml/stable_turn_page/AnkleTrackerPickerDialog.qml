@@ -13,6 +13,28 @@ MyDialogOkCancelPopup {
     property var acceptCallback: null
     property var deviceChoices: []
     property string currentSlotRole: ""
+    property bool refreshPending: false
+
+    Connections {
+        target: MoveCenterTabController
+        enabled: trackerPickerDialog.visible
+        function onAnkleTrackerDevicesChanged() {
+            // Do not reorder the choices under a user's pointer.
+            if (trackerComboBox.popup.visible) {
+                trackerPickerDialog.refreshPending = true
+            } else {
+                trackerPickerDialog.reloadChoices(trackerPickerDialog.selectedSerial())
+            }
+        }
+    }
+
+    Connections {
+        target: trackerComboBox.popup
+        function onClosed() {
+            if (trackerPickerDialog.visible && trackerPickerDialog.refreshPending)
+                trackerPickerDialog.reloadChoices(trackerPickerDialog.selectedSerial())
+        }
+    }
 
     dialogContentItem: ColumnLayout {
         spacing: 14
@@ -66,8 +88,8 @@ MyDialogOkCancelPopup {
     }
 
     function reloadChoices(targetSerial) {
-        var choices = MoveCenterTabController.getAnkleTrackerChoices()
-        deviceChoices = choices
+        refreshPending = false
+        var choices = MoveCenterTabController.getAnkleTrackerChoices().slice()
         var labels = []
         var matchIndex = 0
         for (var i = 0; i < choices.length; ++i) {
@@ -76,6 +98,14 @@ MyDialogOkCancelPopup {
                 matchIndex = i
             }
         }
+        // An offline manual assignment must never silently select Auto.
+        if (targetSerial.length > 0 && matchIndex === 0) {
+            matchIndex = choices.length
+            var offline = targetSerial + " (" + qsTr("Offline") + ")"
+            choices.push({serial: targetSerial, label: offline})
+            labels.push(offline)
+        }
+        deviceChoices = choices
         trackerComboBox.model = labels
         trackerComboBox.currentIndex = matchIndex
         MoveCenterTabController.beginAnkleTrackerIdentify(

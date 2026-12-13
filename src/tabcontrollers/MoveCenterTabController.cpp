@@ -777,6 +777,41 @@ void MoveCenterTabController::setAnkleFootPolicy( int value )
     }
 }
 
+int MoveCenterTabController::ankleDriverMode() const
+{
+    const int value = settings::getSetting(
+        settings::IntSetting::PLAYSPACE_ankleDriverMode );
+    return value == static_cast<int>( stablest::AnkleDriverMode::OpenHouse ) ? 1 : 0;
+}
+
+void MoveCenterTabController::setAnkleDriverMode( int value )
+{
+    if ( ( value == 0 || value == 1 ) && value != ankleDriverMode() )
+    {
+        settings::setSetting( settings::IntSetting::PLAYSPACE_ankleDriverMode,
+                              value );
+        emit ankleDriverModeChanged( value );
+    }
+}
+
+int MoveCenterTabController::ankleMaxCorrectionDeg() const
+{
+    const int value = settings::getSetting(
+        settings::IntSetting::PLAYSPACE_ankleMaxCorrectionDeg );
+    return std::clamp( value, 10, 180 );
+}
+
+void MoveCenterTabController::setAnkleMaxCorrectionDeg( int value )
+{
+    value = std::clamp( value, 10, 180 );
+    if ( value != ankleMaxCorrectionDeg() )
+    {
+        settings::setSetting( settings::IntSetting::PLAYSPACE_ankleMaxCorrectionDeg,
+                              value );
+        emit ankleMaxCorrectionDegChanged( value );
+    }
+}
+
 int MoveCenterTabController::ankleFilterMode() const
 {
     return std::clamp(
@@ -897,26 +932,19 @@ QString MoveCenterTabController::ankleStatusSummary() const
 
 namespace
 {
-QString formatAnkleDeviceDisplay( const std::string& serial )
+QString formatAnkleDeviceDisplay( const QString& savedSerial, const AnkleTrackerDevice& device )
 {
-    if ( serial.empty() )
+    const bool automatic = savedSerial.isEmpty();
+    const auto serial = QString::fromStdString( device.serial );
+    if ( device.index < 0 || ( !automatic && serial != savedSerial ) )
     {
-        return QStringLiteral( "Auto (SteamVR Role)" );
+        return automatic ? QStringLiteral( "Auto (SteamVR Role)" )
+                         : savedSerial + QStringLiteral( " (Offline)" );
     }
-    const auto idx = findTrackedDeviceBySerial( serial );
-    if ( idx != vr::k_unTrackedDeviceIndexInvalid )
-    {
-        std::string model = ovr_system_wrapper::getStringTrackedProperty(
-                                static_cast<int>( idx ),
-                                vr::Prop_ModelNumber_String )
-                                .second;
-        if ( model.empty() )
-        {
-            model = ovr_system_wrapper::getDeviceName( static_cast<int>( idx ) );
-        }
-        return QString::fromStdString( model + " (" + serial + ")" );
-    }
-    return QString::fromStdString( serial + " (Offline)" );
+    const auto model = device.model.empty() ? QStringLiteral( "Tracker" )
+                                            : QString::fromStdString( device.model );
+    const auto label = serial.isEmpty() ? model : QStringLiteral( "%1 (%2)" ).arg( model, serial );
+    return automatic ? QStringLiteral( "Auto · " ) + label : label;
 }
 } // namespace
 
@@ -940,20 +968,17 @@ QString MoveCenterTabController::ankleRightFootDevice() const
 
 QString MoveCenterTabController::ankleWaistDeviceDisplay() const
 {
-    return formatAnkleDeviceDisplay( settings::getSetting(
-        settings::StringSetting::PLAYSPACE_ankleWaistDevice ) );
+    return formatAnkleDeviceDisplay( ankleWaistDevice(), m_ankleLockClient.trackers().waist );
 }
 
 QString MoveCenterTabController::ankleLeftFootDeviceDisplay() const
 {
-    return formatAnkleDeviceDisplay( settings::getSetting(
-        settings::StringSetting::PLAYSPACE_ankleLeftFootDevice ) );
+    return formatAnkleDeviceDisplay( ankleLeftFootDevice(), m_ankleLockClient.trackers().left );
 }
 
 QString MoveCenterTabController::ankleRightFootDeviceDisplay() const
 {
-    return formatAnkleDeviceDisplay( settings::getSetting(
-        settings::StringSetting::PLAYSPACE_ankleRightFootDevice ) );
+    return formatAnkleDeviceDisplay( ankleRightFootDevice(), m_ankleLockClient.trackers().right );
 }
 
 void MoveCenterTabController::setAnkleWaistDevice( QString serial )
@@ -1058,35 +1083,15 @@ QVariantList MoveCenterTabController::getAnkleTrackerChoices()
     vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(
         vr::TrackingUniverseStanding, 0.0f, poses, vr::k_unMaxTrackedDeviceCount );
 
-    auto appendClass = [&]( vr::ETrackedDeviceClass targetClass ) {
-        for ( vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount;
-              ++i )
+    const auto scan = AnkleTrackerScan::read( vr::VRSystem(), {}, {}, {} );
+    auto appendClass = [&]( bool generic ) {
+        for ( const auto& device : scan.devices )
         {
-            if ( !vr::VRSystem()->IsTrackedDeviceConnected( i ) )
-            {
-                continue;
-            }
-            if ( vr::VRSystem()->GetTrackedDeviceClass( i ) != targetClass )
-            {
-                continue;
-            }
-            const std::string serial = trackedDeviceSerial( static_cast<int>( i ) );
-            if ( serial.empty() )
-            {
-                continue;
-            }
-            std::string model = ovr_system_wrapper::getStringTrackedProperty(
-                                    static_cast<int>( i ),
-                                    vr::Prop_ModelNumber_String )
-                                    .second;
-            if ( model.empty() )
-            {
-                model = ovr_system_wrapper::getDeviceName( static_cast<int>( i ) );
-            }
-            std::string role = ovr_system_wrapper::getStringTrackedProperty(
-                                   static_cast<int>( i ),
-                                   vr::Prop_ControllerType_String )
-                                   .second;
+            if ( device.generic != generic || device.serial.empty() ) continue;
+            const auto i = static_cast<vr::TrackedDeviceIndex_t>( device.index );
+            const auto& serial = device.serial;
+            const auto model = device.model.empty() ? std::string( "Tracker" ) : device.model;
+            const auto& role = device.type;
             std::string roleTag;
             if ( role.find( "waist" ) != std::string::npos )
             {
@@ -1100,7 +1105,7 @@ QVariantList MoveCenterTabController::getAnkleTrackerChoices()
             {
                 roleTag = "Right Foot";
             }
-            else if ( targetClass == vr::TrackedDeviceClass_Controller )
+            else if ( !generic )
             {
                 roleTag = "Controller";
             }
@@ -1140,8 +1145,8 @@ QVariantList MoveCenterTabController::getAnkleTrackerChoices()
         }
     };
 
-    appendClass( vr::TrackedDeviceClass_GenericTracker );
-    appendClass( vr::TrackedDeviceClass_Controller );
+    appendClass( true );
+    appendClass( false );
     return result;
 }
 
@@ -4286,6 +4291,8 @@ void MoveCenterTabController::updateAnkleStabilizer(
     ipcIn.enabled = ankleLockEnabled();
     ipcIn.lockLeft = lockL;
     ipcIn.lockRight = lockR;
+    ipcIn.driverMode = static_cast<stablest::AnkleDriverMode>( ankleDriverMode() );
+    ipcIn.maxCorrectionRad = static_cast<float>( ankleMaxCorrectionDeg() * M_PI / 180.0 );
     ipcIn.filterMode
         = static_cast<stablest::AnkleFilterMode>( ankleFilterMode() );
     ipcIn.speedAdaptiveDamping = ankleSpeedAdaptive();
@@ -4320,7 +4327,11 @@ void MoveCenterTabController::updateAnkleStabilizer(
     const auto tel = m_ankleLockClient.telemetry();
     const bool connChanged
         = ( tel.driverConnected != m_cachedAnkleDriverConnected );
-    if ( connChanged || !m_hasAnkleStatusEmit
+    if ( tel.trackersChanged )
+    {
+        emit ankleTrackerDevicesChanged();
+    }
+    if ( connChanged || tel.trackersChanged || !m_hasAnkleStatusEmit
          || std::chrono::duration<double>( now - m_lastAnkleStatusEmit )
                     .count()
                 >= 0.25 )

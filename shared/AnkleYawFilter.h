@@ -3,6 +3,7 @@
 #include "StableSTAnkleIPC.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -138,6 +139,9 @@ enum class FootFilterState : uint8_t
     TimeoutBlend = 4,
 };
 
+constexpr double k_halfTurnRad = 3.141592653589793;
+constexpr double k_defaultCorrectionLimitRad = k_halfTurnRad / 2.0;
+
 struct FootFilterParams
 {
     uint8_t filterMode = 3; // 0=Off, 1=LiftGatedOnly, 2=DampingOnly, 3=ComboDampedLift
@@ -146,7 +150,7 @@ struct FootFilterParams
     double tauDampSeconds = 1.0;
     double stopTimeoutSeconds = 1.8;
     double liftThresholdMeters = 0.06;
-    double maxCorrectionRad = 1.134464; // ~65 deg
+    double maxCorrectionRad = k_defaultCorrectionLimitRad;
 };
 
 class FootLiftDetector
@@ -213,17 +217,28 @@ private:
 class SingleFootYawStabilizer
 {
 public:
+    static constexpr double k_maxSampleIntervalSec = 0.10;
+    static constexpr double k_minRateDtSec = 0.002;
+
     void reset()
     {
         m_state = FootFilterState::Normal;
         m_correctionRad = 0.0;
-        m_correctionRateRadPerSec = 0.0;
-        m_blendStartRad = 0.0;
+        m_lockGapRad = 0.0;
+        m_returning = false;
+        resetYawRates();
         m_blendElapsed = 0.0;
         m_blendDuration = 0.22;
         m_pendingElapsed = 0.0;
         m_hasPrevFoot = false;
         m_lift.reset();
+    }
+
+    void rebaseFootYaw( Quat footWorldQuat )
+    {
+        m_prevFootWorld = normalizeQuat( footWorldQuat );
+        m_hasPrevFoot = true;
+        resetYawRates();
     }
 
     double update( Quat footWorldQuat,
@@ -232,14 +247,18 @@ public:
                    double dt,
                    bool lockRequested,
                    const FootFilterParams& params,
-                   Vec3 upAxis )
+                   Vec3 upAxis,
+                   bool holdRelativeYaw = false,
+                   double sampleIntervalSec = -1.0 )
     {
-        dt = std::clamp( dt, 0.0, 0.1 );
+        dt = std::clamp( dt, 0.0, k_maxSampleIntervalSec );
         const double prevCorr = m_correctionRad;
+        m_returning = false;
         const bool lifted = m_lift.update( footHeightMeters, dt, params.liftThresholdMeters );
 
+        const bool hadPrevFoot = m_hasPrevFoot;
         double footDeltaYawRad = 0.0;
-        if ( m_hasPrevFoot )
+        if ( hadPrevFoot )
         {
             footDeltaYawRad = deltaTwistAngle( m_prevFootWorld, footWorldQuat, upAxis );
         }
@@ -248,40 +267,90 @@ public:
 
         auto finish = [&]( double nextCorr ) {
             m_correctionRad = nextCorr;
-            if ( dt > 1e-5 )
+            if ( hadPrevFoot )
             {
-                m_correctionRateRadPerSec = ( m_correctionRad - prevCorr ) / dt;
-            }
-            else
-            {
-                m_correctionRateRadPerSec = 0.0;
+                // Publish the two rates together, over the same measured interval.
+                // A burst of short packets must eventually produce a fresh estimate.
+                // Release timers run on receipt time. A foot that remains
+                // planted in PendingLift still follows the sampled waist.
+                const bool followsWaist = m_state == FootFilterState::PendingLift || m_returning;
+                m_rateElapsedSec += followsWaist && sampleIntervalSec >= 0.0 ? sampleIntervalSec : dt;
+                m_rateFootDeltaRad += footDeltaYawRad;
+                m_rateCorrectionDeltaRad += nextCorr - prevCorr;
+                if ( m_rateElapsedSec >= k_minRateDtSec )
+                {
+                    m_footYawRateRadPerSec = m_rateFootDeltaRad / m_rateElapsedSec;
+                    m_correctionRateRadPerSec = m_rateCorrectionDeltaRad / m_rateElapsedSec;
+                    m_rateElapsedSec = 0.0;
+                    m_rateFootDeltaRad = 0.0;
+                    m_rateCorrectionDeltaRad = 0.0;
+                }
+                else if ( m_state == FootFilterState::Normal
+                          && std::abs( nextCorr ) <= 1e-5 && std::abs( prevCorr ) <= 1e-5 )
+                {
+                    m_correctionRateRadPerSec = 0.0;
+                }
             }
             return m_correctionRad;
         };
 
         if ( params.filterMode == 0 )
         {
-            double nextCorr = 0.0;
-            if ( std::abs( m_correctionRad ) > 1e-4 && dt > 0.0 )
+            double nextCorr = m_correctionRad;
+            if ( std::abs( nextCorr ) <= 1e-4 )
             {
-                nextCorr = m_correctionRad * std::exp( -dt / 0.12 );
+                nextCorr = 0.0;
             }
+            else if ( dt > 0.0 )
+            {
+                nextCorr *= std::exp( -dt / 0.12 );
+                if ( std::abs( nextCorr ) <= 1e-4 )
+                {
+                    nextCorr = 0.0;
+                }
+            }
+            // Clear active state so recovery while unlocked resumes smooth blend-out via the
+            // residual-correction fallback instead of restarting a fresh PendingLift timeout.
             m_state = FootFilterState::Normal;
             return finish( nextCorr );
         }
 
-        const double relDeltaYaw = footDeltaYawRad - waistDeltaYawRad;
+        const double relDeltaYaw = holdRelativeYaw ? 0.0 : ( footDeltaYawRad - waistDeltaYawRad );
         const bool useDamping = ( params.filterMode == 2 || params.filterMode == 3 );
         const bool useLiftGate = ( params.filterMode == 1 || params.filterMode == 3 );
-        const double maxCorr = std::clamp( params.maxCorrectionRad, 0.17, 2.09 );
+        const double limit = std::isfinite( params.maxCorrectionRad ) && params.maxCorrectionRad > 0.0
+                                 ? std::clamp( params.maxCorrectionRad, k_halfTurnRad / 18.0, k_halfTurnRad )
+                                 : k_defaultCorrectionLimitRad;
+        // When the user lowers the limit mid-lock, release any excess at
+        // 90 deg/s rather than snapping the planted foot in one sample.
+        const double maxCorr = std::max( limit, std::abs( prevCorr ) - dt * k_halfTurnRad / 2.0 );
+        const bool closing = prevCorr * relDeltaYaw > 0.0;
+        // Sub-degree/s tracker drift must not keep the release timer paused forever.
+        constexpr double driftRateRad = 0.01745329252;
+        m_returning = closing && std::abs( relDeltaYaw ) > driftRateRad * dt;
+
+        // Keep the original waist-relative heading separate from the visible
+        // correction. Damping and the configured limit can put the virtual foot
+        // between the tracker and that heading. Once the tracker catches it,
+        // pass the remaining return through rather than build an opposite offset.
+        if ( !isActivelyStabilizing() || holdRelativeYaw )
+        {
+            m_lockGapRad = prevCorr;
+        }
+        auto lockedCorrection = [&]() {
+            m_lockGapRad = std::clamp( m_lockGapRad - relDeltaYaw, -k_halfTurnRad, k_halfTurnRad );
+            return std::clamp( prevCorr - relDeltaYaw,
+                               std::min( 0.0, m_lockGapRad ),
+                               std::max( 0.0, m_lockGapRad ) );
+        };
 
         if ( lockRequested )
         {
             m_state = FootFilterState::ActiveLock;
             m_pendingElapsed = 0.0;
 
-            double nextCorr = m_correctionRad - relDeltaYaw;
-            if ( useDamping )
+            double nextCorr = lockedCorrection();
+            if ( useDamping && !m_returning )
             {
                 double tau = std::clamp( params.tauDampSeconds, 0.15, 5.0 );
                 if ( params.speedAdaptive )
@@ -298,57 +367,76 @@ public:
             return finish( nextCorr );
         }
 
+        // Once unlocked, crossing the virtual heading ends the correction,
+        // even if the tracker crosses it in a single sample.
+        if ( closing && std::abs( relDeltaYaw ) >= std::abs( prevCorr ) - 1e-12 )
+        {
+            m_state = FootFilterState::Normal;
+            return finish( 0.0 );
+        }
+
         if ( m_state == FootFilterState::ActiveLock )
         {
-            if ( std::abs( m_correctionRad ) < 0.008 )
+            if ( std::abs( m_correctionRad ) < 0.008 && !closing )
             {
                 m_state = FootFilterState::Normal;
                 return finish( 0.0 );
             }
 
-            if ( useLiftGate )
+            if ( useLiftGate && !lifted )
             {
-                if ( lifted )
-                {
-                    startBlend( FootFilterState::AirBlend, 0.22 );
-                }
-                else
-                {
-                    m_state = FootFilterState::PendingLift;
-                    m_pendingElapsed = 0.0;
-                }
+                m_state = FootFilterState::PendingLift;
+                m_pendingElapsed = 0.0;
             }
             else
             {
-                m_state = FootFilterState::AirBlend;
-                m_blendElapsed = 0.0;
+                startBlend( FootFilterState::AirBlend, 0.22 );
             }
         }
 
         if ( m_state == FootFilterState::PendingLift )
         {
             m_pendingElapsed += dt;
-            const double nextCorr = std::clamp( m_correctionRad - relDeltaYaw, -maxCorr, maxCorr );
+            const double nextCorr = std::clamp( lockedCorrection(), -maxCorr, maxCorr );
 
             if ( lifted )
             {
-                m_correctionRad = nextCorr;
                 startBlend( FootFilterState::AirBlend, 0.22 );
             }
             else if ( m_pendingElapsed >= std::clamp( params.stopTimeoutSeconds, 0.3, 5.0 ) )
             {
-                m_correctionRad = nextCorr;
                 const double dur = std::clamp( std::abs( nextCorr ) / 0.7854, 0.75, 1.8 );
                 startBlend( FootFilterState::TimeoutBlend, dur );
             }
             return finish( nextCorr );
         }
 
-        if ( m_state == FootFilterState::AirBlend || m_state == FootFilterState::TimeoutBlend )
+        // Recovery from a temporary Off state also uses the same return rule.
+        if ( !isBlending() && std::abs( prevCorr ) > 1e-4 )
         {
+            const bool air = lifted || !useLiftGate;
+            const double dur = air ? 0.22 : std::clamp( std::abs( prevCorr ) / 0.7854, 0.25, 1.2 );
+            startBlend( air ? FootFilterState::AirBlend : FootFilterState::TimeoutBlend, dur );
+        }
+
+        if ( isBlending() )
+        {
+            if ( m_state == FootFilterState::TimeoutBlend && lifted )
+            {
+                startBlend( FootFilterState::AirBlend, 0.20 );
+            }
+
+            // A physical return replaces timed release for this sample. Never
+            // restore an already consumed correction on the next idle sample.
+            const double residual = closing ? prevCorr - relDeltaYaw : prevCorr;
+            if ( m_returning )
+            {
+                return finish( residual );
+            }
+
             if ( !useLiftGate )
             {
-                double nextCorr = m_correctionRad;
+                double nextCorr = residual;
                 if ( dt > 0.0 )
                 {
                     nextCorr *= std::exp( -dt / 0.30 );
@@ -361,22 +449,19 @@ public:
                 return finish( nextCorr );
             }
 
-            if ( m_state == FootFilterState::TimeoutBlend && lifted )
-            {
-                startBlend( FootFilterState::AirBlend, 0.20 );
-            }
-
+            // Apply only the remaining fraction of smoothstep to the current
+            // correction, which may have decreased since the last blend step.
+            auto remaining = []( double t ) {
+                return ( 1.0 - t ) * ( 1.0 - t ) * ( 1.0 + 2.0 * t );
+            };
+            const double before = remaining( m_blendElapsed / m_blendDuration );
             m_blendElapsed += dt;
-            const double p = std::clamp( m_blendElapsed / m_blendDuration, 0.0, 1.0 );
-            const double smooth = p * p * ( 3.0 - 2.0 * p );
-            double nextCorr = m_blendStartRad * ( 1.0 - smooth );
-
-            if ( p >= 1.0 )
+            if ( m_blendElapsed >= m_blendDuration || before <= 0.0 )
             {
-                nextCorr = 0.0;
                 m_state = FootFilterState::Normal;
+                return finish( 0.0 );
             }
-            return finish( nextCorr );
+            return finish( residual * remaining( m_blendElapsed / m_blendDuration ) / before );
         }
 
         m_state = FootFilterState::Normal;
@@ -386,18 +471,33 @@ public:
     FootFilterState state() const { return m_state; }
     double correctionRad() const { return m_correctionRad; }
     double correctionRateRadPerSec() const { return m_correctionRateRadPerSec; }
+    double footYawRateRadPerSec() const { return m_footYawRateRadPerSec; }
     bool isLifted() const { return m_lift.isLifted(); }
+    bool isReturning() const { return m_returning; }
     bool isActivelyStabilizing() const
     {
         return m_state == FootFilterState::ActiveLock
                || m_state == FootFilterState::PendingLift;
     }
+    bool isBlending() const
+    {
+        return m_state == FootFilterState::AirBlend
+               || m_state == FootFilterState::TimeoutBlend;
+    }
 
 private:
+    void resetYawRates()
+    {
+        m_footYawRateRadPerSec = 0.0;
+        m_correctionRateRadPerSec = 0.0;
+        m_rateElapsedSec = 0.0;
+        m_rateFootDeltaRad = 0.0;
+        m_rateCorrectionDeltaRad = 0.0;
+    }
+
     void startBlend( FootFilterState targetState, double durationSec )
     {
         m_state = targetState;
-        m_blendStartRad = m_correctionRad;
         m_blendElapsed = 0.0;
         m_blendDuration = std::max( 0.05, durationSec );
     }
@@ -405,18 +505,87 @@ private:
     FootFilterState m_state = FootFilterState::Normal;
     double m_correctionRad = 0.0;
     double m_correctionRateRadPerSec = 0.0;
-    double m_blendStartRad = 0.0;
+    double m_lockGapRad = 0.0;
+    bool m_returning = false;
     double m_blendElapsed = 0.0;
     double m_blendDuration = 0.22;
     double m_pendingElapsed = 0.0;
     bool m_hasPrevFoot = false;
+    double m_footYawRateRadPerSec = 0.0;
+    double m_rateElapsedSec = 0.0;
+    double m_rateFootDeltaRad = 0.0;
+    double m_rateCorrectionDeltaRad = 0.0;
     Quat m_prevFootWorld{};
     FootLiftDetector m_lift;
 };
 
+// Each device has its own clock estimate. Keep receipt time for liveness and
+// release timers. Only use relative pose timestamps for kinematics.
+class PoseSampleClock
+{
+public:
+    struct Sample
+    {
+        double time;
+        double interval;
+        bool discontinuity;
+    };
+
+    Sample update( double receipt, double offset, double gapSec )
+    {
+        // A zero offset is also what drivers without timestamps supply.
+        const bool usable = std::isfinite( offset ) && offset >= -0.060 && offset <= 0.0;
+        const double raw = receipt + ( usable ? offset : 0.0 );
+        const double delta = raw - m_raw;
+        const double elapsed = receipt - m_receipt;
+        const bool reset = !m_ready || elapsed < 0.0 || elapsed >= gapSec
+                           || delta < -0.0001 || delta >= gapSec || usable != m_usable;
+        if ( reset )
+        {
+            m_period = 0.0;
+            m_phase = 0.0;
+        }
+        else if ( delta > 0.0001 )
+        {
+            // A wireless minimum-latency window expiring can advance the device
+            // clock without advancing the IMU by a whole extra sample. Ease only
+            // that excess over subsequent samples. Leave normal bursts alone.
+            const double step = delta - m_period;
+            const double shift = delta - elapsed;
+            if ( m_period > 0.0 && step > 0.002 && shift > 0.002
+                 && step <= 0.008 && std::abs( elapsed - m_period ) < 0.001 )
+            {
+                m_phase = std::min( 0.008, m_phase + step );
+            }
+            else if ( m_period == 0.0 || std::abs( step ) < 0.5 * m_period )
+            {
+                m_period = m_period == 0.0 ? delta : m_period + 0.1 * step;
+            }
+            m_phase *= std::exp( -delta / 0.120 );
+        }
+        const double time = reset ? raw : std::max( m_time, raw - m_phase );
+        const double interval = reset ? std::max( 0.0, elapsed ) : time - m_time;
+        m_ready = true;
+        m_usable = usable;
+        m_receipt = receipt;
+        m_raw = raw;
+        m_time = time;
+        return { time, interval, reset };
+    }
+
+private:
+    bool m_ready = false;
+    bool m_usable = false;
+    double m_receipt = 0.0;
+    double m_raw = 0.0;
+    double m_time = 0.0;
+    double m_period = 0.0;
+    double m_phase = 0.0;
+};
+
 // Pure-math coordinator shared by driver_stablest_ankle.cpp and unit tests.
 // Handles waist liveness/disconnection/reconnection, device index changes, per-foot stabilization,
-// and exact prediction angular velocity consistency: omega_out = omega_raw + upDriver * (de/dt).
+// and predicts stabilized foot yaw from the same pose samples the filter uses.
 class AnkleDriverCoordinator
 {
 public:
@@ -433,9 +602,8 @@ public:
     };
 
     static constexpr double k_overlayStaleSec = 0.30;
-    static constexpr double k_waistStaleSec = 0.25;
-    static constexpr double k_footStaleSec = 0.25;
     static constexpr double k_maxWaistExtrapSec = 0.06;
+    static constexpr double k_waistStaleSec = 0.25;
 
     void reset()
     {
@@ -478,6 +646,7 @@ public:
 
     void onFootInvalid( bool isLeft )
     {
+        ( isLeft ? m_leftClock : m_rightClock ) = {};
         if ( isLeft )
         {
             m_leftStab.reset();
@@ -494,7 +663,8 @@ public:
         }
     }
 
-    void onWaistPose( Quat waistWorldQuat, Vec3 upRaw, double nowSec, bool poseValid )
+    void onWaistPose( Quat waistWorldQuat, Vec3 upRaw, double nowSec, bool poseValid,
+                      double poseTimeOffset = 0.0 )
     {
         if ( !poseValid )
         {
@@ -502,15 +672,13 @@ public:
             return;
         }
         waistWorldQuat = normalizeQuat( waistWorldQuat );
-        if ( m_hasValidWaist )
+        const auto sample = m_waistClock.update( nowSec, poseTimeOffset, k_maxWaistExtrapSec );
+        if ( m_hasValidWaist && !sample.discontinuity
+             && nowSec - m_lastWaistTimeSec < k_maxWaistExtrapSec
+             && sample.time - m_lastWaistSampleSec < k_maxWaistExtrapSec )
         {
-            const double dtW = nowSec - m_lastWaistTimeSec;
-            if ( dtW >= k_waistStaleSec || dtW < -1e-4 )
-            {
-                // Long outage or clock discontinuity: rebuild clean waist reference epoch
-                invalidateWaist();
-            }
-            else if ( dtW > 1e-4 )
+            const double dtW = sample.time - m_lastWaistSampleSec;
+            if ( dtW > 1e-4 )
             {
                 const double dWaist = deltaTwistAngle( m_prevWaistWorld, waistWorldQuat, upRaw );
                 if ( std::abs( dWaist ) < 0.8 )
@@ -529,13 +697,13 @@ public:
                     }
                     m_prevWaistWorld = waistWorldQuat;
                     m_lastWaistTimeSec = nowSec;
+                    recordWaistSample( sample.time );
+                    return;
                 }
-                return;
             }
             else
             {
-                // Duplicate timestamp sample: refresh quaternion only
-                m_prevWaistWorld = waistWorldQuat;
+                // A repeat is not a new measurement or a fresh tracking heartbeat.
                 return;
             }
         }
@@ -545,6 +713,7 @@ public:
         m_waistYawMeas = 0.0;
         m_waistYawVel = 0.0;
         m_waistSampleCount = 1;
+        recordWaistSample( sample.time );
         m_prevWaistWorld = waistWorldQuat;
         m_lastWaistTimeSec = nowSec;
         m_hasValidWaist = true;
@@ -557,13 +726,39 @@ public:
                && ( nowSec - m_lastWaistTimeSec ) < k_waistStaleSec;
     }
 
-    double sampleWaistYaw( double nowSec ) const
+    bool isWaistFresh( int32_t waistDeviceIndex, double nowSec ) const
+    {
+        return waistDeviceIndex >= 0
+               && m_hasValidWaist
+               && ( nowSec - m_lastWaistTimeSec ) < k_maxWaistExtrapSec;
+    }
+
+    double sampleWaistYaw( double sampleSec ) const
     {
         if ( !m_hasValidWaist )
         {
             return 0.0;
         }
-        const double extrapDt = std::clamp( nowSec - m_lastWaistTimeSec, 0.0, k_maxWaistExtrapSec );
+        // Foot packets can arrive after a newer waist packet. Interpolate
+        // unwrapped yaw within this epoch, never across a tracking outage.
+        if ( sampleSec < m_lastWaistSampleSec )
+        {
+            const auto count = std::min<size_t>( m_waistSampleCount, m_history.size() );
+            auto newer = m_history[( m_waistSampleCount - 1 ) % m_history.size()];
+            for ( size_t i = 2; i <= count; ++i )
+            {
+                const auto older = m_history[( m_waistSampleCount - i ) % m_history.size()];
+                if ( older.time <= sampleSec )
+                {
+                    const double u = ( sampleSec - older.time ) / ( newer.time - older.time );
+                    return older.yaw + ( newer.yaw - older.yaw ) * u;
+                }
+                newer = older;
+            }
+            return newer.yaw;
+        }
+        const double extrapDt
+            = std::clamp( sampleSec - m_lastWaistSampleSec, 0.0, k_maxWaistExtrapSec );
         return m_waistYawMeas + m_waistYawVel * extrapDt;
     }
 
@@ -575,7 +770,8 @@ public:
                                     Quat qDfh,
                                     Vec3 pWorld,
                                     Vec3 rawAngVel,
-                                    Vec3 rawAngAcc )
+                                    Vec3 rawAngAcc,
+                                    double poseTimeOffset = 0.0 )
     {
         FootPoseResult res;
         res.outDriverRotation = qRot;
@@ -585,6 +781,11 @@ public:
         const bool overlayAlive
             = m_hasOverlayHeartbeat && ( nowSec - m_lastOverlayHeartbeatTimeSec ) < k_overlayStaleSec;
         const bool waistAlive = isWaistAlive( snap.waistDeviceIndex, nowSec );
+        const auto sample = ( isLeft ? m_leftClock : m_rightClock ).update(
+            nowSec, poseTimeOffset, SingleFootYawStabilizer::k_maxSampleIntervalSec );
+        const bool waistFresh = isWaistFresh( snap.waistDeviceIndex, nowSec )
+                                && sample.time - m_lastWaistSampleSec < k_maxWaistExtrapSec;
+        const bool waistHoldingGap = waistAlive && !waistFresh;
         if ( !waistAlive && m_hasValidWaist
              && ( nowSec - m_lastWaistTimeSec ) >= k_waistStaleSec )
         {
@@ -607,7 +808,7 @@ public:
         params.tauDampSeconds = snap.tauDampSeconds > 0.05f ? snap.tauDampSeconds : 1.0;
         params.stopTimeoutSeconds = snap.stopTimeoutSeconds > 0.2f ? snap.stopTimeoutSeconds : 1.8;
         params.liftThresholdMeters = snap.liftThresholdMeters > 0.01f ? snap.liftThresholdMeters : 0.06;
-        params.maxCorrectionRad = snap.maxCorrectionRad > 0.1f ? snap.maxCorrectionRad : 1.134464;
+        params.maxCorrectionRad = snap.maxCorrectionRad;
 
         SingleFootYawStabilizer& stab = isLeft ? m_leftStab : m_rightStab;
         bool& hasTime = isLeft ? m_hasLeftTime : m_hasRightTime;
@@ -615,18 +816,18 @@ public:
         uint64_t& footWaistEpoch = isLeft ? m_leftWaistEpoch : m_rightWaistEpoch;
         double& footLastWaistYaw = isLeft ? m_leftLastWaistYaw : m_rightLastWaistYaw;
 
-        // Rebuild foot pose, timestamp, and waist reference cleanly after explicit tracking loss
-        // or long sample outage (>= k_footStaleSec) so recovery never injects an outage angle jump.
-        const bool footNeedsReseed
-            = !hasTime || ( ( nowSec - lastTime ) >= k_footStaleSec ) || ( nowSec < lastTime );
-        if ( footNeedsReseed )
+        const double elapsed = nowSec - lastTime;
+        const bool footFirstOrClockReset = !hasTime || elapsed < 0.0;
+        const bool footHadGap = hasTime && elapsed >= SingleFootYawStabilizer::k_maxSampleIntervalSec;
+        if ( footFirstOrClockReset
+             || ( footHadGap && std::abs( stab.correctionRad() ) <= 1e-5 ) )
         {
             stab.reset();
             lastTime = nowSec;
             hasTime = true;
-            if ( waistAlive )
+            if ( waistFresh )
             {
-                footLastWaistYaw = sampleWaistYaw( nowSec );
+                footLastWaistYaw = sampleWaistYaw( sample.time );
                 footWaistEpoch = m_waistEpoch;
             }
             else
@@ -646,42 +847,66 @@ public:
             return res;
         }
 
-        const double dt = nowSec - lastTime;
+        const bool rebase = footHadGap || sample.discontinuity;
+        const bool rawLockReq = isLeft ? ( snap.lockLeft != 0 ) : ( snap.lockRight != 0 );
+        const bool lockReq = overlayAlive && waistAlive && rawLockReq;
+        const double wallDt = std::clamp( elapsed, 0.0, SingleFootYawStabilizer::k_maxSampleIntervalSec );
+        const double poseDt = rebase || !waistFresh ? wallDt : sample.interval;
+        const double dt = lockReq && params.filterMode != 0 ? poseDt : wallDt;
         lastTime = nowSec;
 
         double waistDelta = 0.0;
-        if ( waistAlive )
+        bool waistReferenceChanged = false;
+        if ( rebase )
         {
-            const double currWaistYaw = sampleWaistYaw( nowSec );
-            if ( footWaistEpoch == m_waistEpoch )
+            // Keep existing correction continuity across a foot sample gap instead of snapping to 0,
+            // while letting stab.update() advance decay/release timers and suppress raw yaw spikes.
+            stab.rebaseFootYaw( qWorld );
+            if ( waistFresh )
+            {
+                footLastWaistYaw = sampleWaistYaw( sample.time );
+                footWaistEpoch = m_waistEpoch;
+            }
+            else
+            {
+                footWaistEpoch = 0;
+                footLastWaistYaw = 0.0;
+            }
+        }
+        else if ( waistFresh )
+        {
+            waistReferenceChanged = ( footWaistEpoch != m_waistEpoch );
+            const double currWaistYaw = sampleWaistYaw( sample.time );
+            if ( !waistReferenceChanged )
             {
                 waistDelta = currWaistYaw - footLastWaistYaw;
             }
             else
             {
-                // First foot sample after waist reconnected: sync baseline with zero jump
+                // Discard relative motion across the missing waist reference without zeroing foot yaw rate.
                 footWaistEpoch = m_waistEpoch;
-                waistDelta = 0.0;
             }
             footLastWaistYaw = currWaistYaw;
         }
         else
         {
+            // Both brief waist gap (0.06..0.25s) and full waist outage force a clean rebase on next fresh waist sample.
             footWaistEpoch = 0;
         }
 
-        const bool rawLockReq = isLeft ? ( snap.lockLeft != 0 ) : ( snap.lockRight != 0 );
-        const bool lockReq = overlayAlive && waistAlive && rawLockReq;
+        const bool holdRelativeYaw = rebase || waistHoldingGap || waistReferenceChanged;
 
-        const double corrRad = stab.update( qWorld, footHeight, waistDelta, dt, lockReq, params, upRaw );
+        const double corrRad = stab.update(
+            qWorld, footHeight, waistDelta, dt, lockReq, params, upRaw, holdRelativeYaw, poseDt );
         const double corrRate = stab.correctionRateRadPerSec();
+        const bool stabilizing = stab.isActivelyStabilizing() || stab.isReturning();
 
         res.correctionRad = corrRad;
         res.correctionRateRadPerSec = corrRate;
         res.state = stab.state();
         res.lifted = stab.isLifted();
 
-        if ( std::abs( corrRad ) <= 1e-5 && std::abs( corrRate ) <= 1e-4 )
+        if ( !stabilizing && std::abs( corrRad ) <= 1e-5 && std::abs( corrRate ) <= 1e-4 )
         {
             res.modified = false;
             return res;
@@ -691,21 +916,28 @@ public:
         const Quat qCorr = fromAxisAngle( upDriver, corrRad );
         res.outDriverRotation = normalizeQuat( multiplyQuat( qCorr, qRot ) );
 
-        // Exact angular velocity consistency:
-        // Since q_out(t) = R_up(e(t)) * q_raw(t), the spatial angular velocity adds exactly upDriver * (de/dt).
-        // Pitch and roll components orthogonal to upDriver remain 100% preserved.
+        // Use the sampled yaw rate whenever the stabilizer is actively modifying pose
+        // (including final blend/decay frames where corrRate != 0). The driver's IMU rate
+        // can come from a different instant and reintroduce filtered-out motion.
+        // OpenHouse reports angular vectors in the IMU frame. Project on the
+        // same physical up axis in that frame, without rotating the swing.
+        const Vec3 rateAxis = snap.driverMode == AnkleDriverMode::OpenHouse
+                                  ? normalizeVec( rotateVec( conjugateQuat( qRot ), upDriver ) )
+                                  : upDriver;
+        const double rawYawVel = dotVec( rawAngVel, rateAxis );
+        const double baseYawVel = stab.footYawRateRadPerSec();
+        const double predictionDelta = ( baseYawVel - rawYawVel ) + corrRate;
         res.outAngularVelocity = {
-            rawAngVel.x + upDriver.x * corrRate,
-            rawAngVel.y + upDriver.y * corrRate,
-            rawAngVel.z + upDriver.z * corrRate,
+            rawAngVel.x + rateAxis.x * predictionDelta,
+            rawAngVel.y + rateAxis.y * predictionDelta,
+            rawAngVel.z + rateAxis.z * predictionDelta,
         };
 
         // Scale down only the vertical angular acceleration component when actively opposing raw yaw motion
         // so prediction does not overshoot; pitch/roll angular acceleration remains untouched.
-        if ( stab.isActivelyStabilizing() )
+        if ( stabilizing )
         {
-            const double rawYawVel = dotVec( rawAngVel, upDriver );
-            const double outYawVel = rawYawVel + corrRate;
+            const double outYawVel = baseYawVel + corrRate;
             double accKeepRatio = 1.0;
             if ( std::abs( rawYawVel ) > 0.05 )
             {
@@ -715,12 +947,12 @@ public:
             {
                 accKeepRatio = 0.0;
             }
-            const double aaYaw = dotVec( rawAngAcc, upDriver );
+            const double aaYaw = dotVec( rawAngAcc, rateAxis );
             const double deltaAa = aaYaw * ( accKeepRatio - 1.0 );
             res.outAngularAcceleration = {
-                rawAngAcc.x + upDriver.x * deltaAa,
-                rawAngAcc.y + upDriver.y * deltaAa,
-                rawAngAcc.z + upDriver.z * deltaAa,
+                rawAngAcc.x + rateAxis.x * deltaAa,
+                rawAngAcc.y + rateAxis.y * deltaAa,
+                rawAngAcc.z + rateAxis.z * deltaAa,
             };
         }
 
@@ -729,9 +961,22 @@ public:
     }
 
 private:
+    struct WaistSample
+    {
+        double time;
+        double yaw;
+    };
+
+    void recordWaistSample( double time )
+    {
+        m_lastWaistSampleSec = time;
+        m_history[( m_waistSampleCount - 1 ) % m_history.size()] = { time, m_waistYawMeas };
+    }
+
     void invalidateWaist()
     {
         m_hasValidWaist = false;
+        m_waistClock = {};
         m_lastWaistTimeSec = 0.0;
         m_waistYawMeas = 0.0;
         m_waistYawVel = 0.0;
@@ -748,11 +993,14 @@ private:
     int32_t m_lastRightIdx = -1;
 
     bool m_hasValidWaist = false;
+    PoseSampleClock m_waistClock, m_leftClock, m_rightClock;
+    std::array<WaistSample, 64> m_history{};
+    double m_lastWaistSampleSec = 0.0;
     Quat m_prevWaistWorld{};
     double m_lastWaistTimeSec = 0.0;
     double m_waistYawMeas = 0.0;
     double m_waistYawVel = 0.0;
-    uint32_t m_waistSampleCount = 0;
+    uint64_t m_waistSampleCount = 0;
     uint64_t m_waistEpoch = 1;
 
     bool m_hasLeftTime = false;

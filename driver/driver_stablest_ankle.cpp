@@ -10,8 +10,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <mutex>
+#include <optional>
 
 namespace
 {
@@ -31,6 +33,7 @@ void** s_hookedVtableSlot = nullptr;
 std::atomic<bool> s_hookInstalled{ false };
 
 std::mutex s_stateMutex;
+std::optional<stablest::AnkleLockIPC> s_lastIpcSnapshot;
 const Clock::time_point s_epoch = Clock::now();
 stablest::AnkleDriverCoordinator s_coordinator;
 
@@ -106,7 +109,12 @@ bool readIpcSnapshot( stablest::AnkleLockIPC& out )
         {
             continue;
         }
-        std::memcpy( &out, s_ipc, sizeof( stablest::AnkleLockIPC ) );
+        if ( s_lastIpcSnapshot && seq1 == s_lastIpcSnapshot->seq )
+        {
+            return false;
+        }
+        std::memcpy( &out, s_ipc,
+                     offsetof( stablest::AnkleLockIPC, driverHeartbeat ) );
         MemoryBarrier();
         const uint32_t seq2 = s_ipc->seq;
         if ( seq1 == seq2 )
@@ -123,44 +131,38 @@ inline stablest::Quat toQuat( const vr::HmdQuaternion_t& q )
     return stablest::normalizeQuat( { q.w, q.x, q.y, q.z } );
 }
 
-void HookedTrackedDevicePoseUpdated( vr::IVRServerDriverHost* pThis,
-                                     uint32_t unWhichDevice,
-                                     const vr::DriverPose_t& newPose,
-                                     uint32_t unPoseStructSize )
+std::optional<vr::DriverPose_t> stabilizePose( uint32_t deviceIndex,
+                                              const vr::DriverPose_t& newPose )
 {
-    auto orig = s_origTrackedDevicePoseUpdated;
-    if ( !orig )
+    std::lock_guard<std::mutex> lock( s_stateMutex );
+    stablest::AnkleLockIPC latest{};
+    if ( readIpcSnapshot( latest ) )
     {
-        return;
+        s_lastIpcSnapshot = latest;
     }
-    if ( unPoseStructSize < sizeof( vr::DriverPose_t ) )
+    if ( !s_lastIpcSnapshot )
     {
-        orig( pThis, unWhichDevice, newPose, unPoseStructSize );
-        return;
-    }
-
-    stablest::AnkleLockIPC snap{};
-    if ( !readIpcSnapshot( snap ) )
-    {
-        orig( pThis, unWhichDevice, newPose, unPoseStructSize );
-        return;
+        return std::nullopt;
     }
 
-    const int32_t devIdx = static_cast<int32_t>( unWhichDevice );
+    // A concurrent overlay write must not interrupt a corrected pose stream.
+    // The cached heartbeat still expires if the writer stops publishing.
+    const auto& snap = *s_lastIpcSnapshot;
+    const int32_t devIdx = static_cast<int32_t>( deviceIndex );
     const bool isWaist = ( snap.waistDeviceIndex >= 0 && devIdx == snap.waistDeviceIndex );
     const bool isLeft = ( snap.leftFootDeviceIndex >= 0 && devIdx == snap.leftFootDeviceIndex );
     const bool isRight = ( snap.rightFootDeviceIndex >= 0 && devIdx == snap.rightFootDeviceIndex );
 
     if ( !isWaist && !isLeft && !isRight )
     {
-        orig( pThis, unWhichDevice, newPose, unPoseStructSize );
-        return;
+        return std::nullopt;
     }
 
     const double tNow = nowSeconds();
     const bool poseHealthy = newPose.poseIsValid
                              && newPose.deviceIsConnected
                              && newPose.result == vr::TrackingResult_Running_OK;
+    s_coordinator.syncOverlayAndDevices( snap, tNow );
 
     if ( isWaist )
     {
@@ -173,18 +175,12 @@ void HookedTrackedDevicePoseUpdated( vr::IVRServerDriverHost* pThis,
                   ? stablest::normalizeVec( { snap.upVecRaw[0], snap.upVecRaw[1], snap.upVecRaw[2] } )
                   : stablest::Vec3{ 0.0, 1.0, 0.0 };
 
-        std::lock_guard<std::mutex> lock( s_stateMutex );
-        s_coordinator.syncOverlayAndDevices( snap, tNow );
-        s_coordinator.onWaistPose( qWorld, upRaw, tNow, poseHealthy );
-
-        orig( pThis, unWhichDevice, newPose, unPoseStructSize );
-        return;
+        s_coordinator.onWaistPose( qWorld, upRaw, tNow, poseHealthy, newPose.poseTimeOffset );
+        return std::nullopt;
     }
 
     if ( !poseHealthy )
     {
-        std::lock_guard<std::mutex> lock( s_stateMutex );
-        s_coordinator.syncOverlayAndDevices( snap, tNow );
         s_coordinator.onFootInvalid( isLeft );
         if ( s_ipc )
         {
@@ -192,15 +188,16 @@ void HookedTrackedDevicePoseUpdated( vr::IVRServerDriverHost* pThis,
             {
                 s_ipc->leftCorrectionDeg = 0.0f;
                 s_ipc->leftState = static_cast<uint8_t>( stablest::FootFilterState::Normal );
+                s_ipc->leftLifted = 0;
             }
             else
             {
                 s_ipc->rightCorrectionDeg = 0.0f;
                 s_ipc->rightState = static_cast<uint8_t>( stablest::FootFilterState::Normal );
+                s_ipc->rightLifted = 0;
             }
         }
-        orig( pThis, unWhichDevice, newPose, unPoseStructSize );
-        return;
+        return std::nullopt;
     }
 
     const stablest::Quat qWfd = toQuat( newPose.qWorldFromDriverRotation );
@@ -226,34 +223,28 @@ void HookedTrackedDevicePoseUpdated( vr::IVRServerDriverHost* pThis,
         newPose.vecAngularAcceleration[2]
     };
 
-    stablest::AnkleDriverCoordinator::FootPoseResult footRes;
+    const auto footRes = s_coordinator.processFootPose(
+        isLeft, snap, tNow, qWfd, qRot, qDfh, pWorld, rawAngVel, rawAngAcc,
+        newPose.poseTimeOffset );
+    if ( s_ipc )
     {
-        std::lock_guard<std::mutex> lock( s_stateMutex );
-        s_coordinator.syncOverlayAndDevices( snap, tNow );
-        footRes = s_coordinator.processFootPose(
-            isLeft, snap, tNow, qWfd, qRot, qDfh, pWorld, rawAngVel, rawAngAcc );
-
-        if ( s_ipc )
+        if ( isLeft )
         {
-            if ( isLeft )
-            {
-                s_ipc->leftCorrectionDeg = static_cast<float>( footRes.correctionRad * k_rad2deg );
-                s_ipc->leftState = static_cast<uint8_t>( footRes.state );
-                s_ipc->leftLifted = footRes.lifted ? 1u : 0u;
-            }
-            else
-            {
-                s_ipc->rightCorrectionDeg = static_cast<float>( footRes.correctionRad * k_rad2deg );
-                s_ipc->rightState = static_cast<uint8_t>( footRes.state );
-                s_ipc->rightLifted = footRes.lifted ? 1u : 0u;
-            }
+            s_ipc->leftCorrectionDeg = static_cast<float>( footRes.correctionRad * k_rad2deg );
+            s_ipc->leftState = static_cast<uint8_t>( footRes.state );
+            s_ipc->leftLifted = footRes.lifted ? 1u : 0u;
+        }
+        else
+        {
+            s_ipc->rightCorrectionDeg = static_cast<float>( footRes.correctionRad * k_rad2deg );
+            s_ipc->rightState = static_cast<uint8_t>( footRes.state );
+            s_ipc->rightLifted = footRes.lifted ? 1u : 0u;
         }
     }
 
     if ( !footRes.modified )
     {
-        orig( pThis, unWhichDevice, newPose, unPoseStructSize );
-        return;
+        return std::nullopt;
     }
 
     vr::DriverPose_t modifiedPose = newPose;
@@ -270,7 +261,23 @@ void HookedTrackedDevicePoseUpdated( vr::IVRServerDriverHost* pThis,
     modifiedPose.vecAngularAcceleration[1] = footRes.outAngularAcceleration.y;
     modifiedPose.vecAngularAcceleration[2] = footRes.outAngularAcceleration.z;
 
-    orig( pThis, unWhichDevice, modifiedPose, unPoseStructSize );
+    return modifiedPose;
+}
+
+void HookedTrackedDevicePoseUpdated( vr::IVRServerDriverHost* pThis,
+                                     uint32_t unWhichDevice,
+                                     const vr::DriverPose_t& newPose,
+                                     uint32_t unPoseStructSize )
+{
+    const auto orig = s_origTrackedDevicePoseUpdated;
+    if ( !orig )
+    {
+        return;
+    }
+    const auto correctedPose = unPoseStructSize == sizeof( vr::DriverPose_t )
+                                   ? stabilizePose( unWhichDevice, newPose )
+                                   : std::nullopt;
+    orig( pThis, unWhichDevice, correctedPose ? *correctedPose : newPose, unPoseStructSize );
 }
 
 class StableSTAnkleServerDriver final : public vr::IServerTrackedDeviceProvider
@@ -279,9 +286,10 @@ public:
     vr::EVRInitError Init( vr::IVRDriverContext* pDriverContext ) override
     {
         VR_INIT_SERVER_DRIVER_CONTEXT( pDriverContext );
-        openSharedMemory();
         {
             std::lock_guard<std::mutex> lock( s_stateMutex );
+            openSharedMemory();
+            s_lastIpcSnapshot.reset();
             s_coordinator.reset();
         }
 
@@ -299,9 +307,12 @@ public:
                     s_hookedVtableSlot = &vtable[1];
                     VirtualProtect( &vtable[1], sizeof( void* ), oldProtect, &oldProtect );
                     s_hookInstalled.store( true );
-                    if ( s_ipc )
                     {
-                        s_ipc->driverHookActive = 1u;
+                        std::lock_guard<std::mutex> lock( s_stateMutex );
+                        if ( s_ipc )
+                        {
+                            s_ipc->driverHookActive = 1u;
+                        }
                     }
                     if ( vr::VRDriverLog() )
                     {
@@ -328,7 +339,11 @@ public:
             }
             s_hookedVtableSlot = nullptr;
         }
-        closeSharedMemory();
+        {
+            std::lock_guard<std::mutex> lock( s_stateMutex );
+            closeSharedMemory();
+            s_lastIpcSnapshot.reset();
+        }
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
 
@@ -336,6 +351,7 @@ public:
 
     void RunFrame() override
     {
+        std::lock_guard<std::mutex> lock( s_stateMutex );
         if ( s_ipc )
         {
             s_ipc->driverHeartbeat = s_ipc->driverHeartbeat + 1u;

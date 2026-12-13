@@ -742,6 +742,14 @@ private:
                          SettingCategory::Playspace,
                          QtInfo{ "ankleFilterMode" },
                          3 },
+        IntSettingValue{ IntSetting::PLAYSPACE_ankleDriverMode,
+                         SettingCategory::Playspace,
+                         QtInfo{ "ankleDriverMode" },
+                         0 },
+        IntSettingValue{ IntSetting::PLAYSPACE_ankleMaxCorrectionDeg,
+                         SettingCategory::Playspace,
+                         QtInfo{ "ankleMaxCorrectionDeg" },
+                         90 },
 
     };
 };

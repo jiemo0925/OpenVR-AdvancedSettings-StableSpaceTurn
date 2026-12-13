@@ -159,7 +159,9 @@ enum class IntSetting
     ROTATION_autoturnMode,
     PLAYSPACE_ankleFootPolicy,
     PLAYSPACE_ankleFilterMode,
-    LAST_ENUMERATOR = PLAYSPACE_ankleFilterMode,
+    PLAYSPACE_ankleDriverMode,
+    PLAYSPACE_ankleMaxCorrectionDeg,
+    LAST_ENUMERATOR = PLAYSPACE_ankleMaxCorrectionDeg,
 };
 
 std::string initializeAndGetSettingsPath();

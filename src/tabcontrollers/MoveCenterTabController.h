@@ -144,6 +144,10 @@ class MoveCenterTabController : public QObject
                     setAnkleFootPolicy NOTIFY ankleFootPolicyChanged )
     Q_PROPERTY( int ankleFilterMode READ ankleFilterMode WRITE
                     setAnkleFilterMode NOTIFY ankleFilterModeChanged )
+    Q_PROPERTY( int ankleDriverMode READ ankleDriverMode WRITE
+                    setAnkleDriverMode NOTIFY ankleDriverModeChanged )
+    Q_PROPERTY( int ankleMaxCorrectionDeg READ ankleMaxCorrectionDeg WRITE
+                    setAnkleMaxCorrectionDeg NOTIFY ankleMaxCorrectionDegChanged )
     Q_PROPERTY( double ankleTauDamp READ ankleTauDamp WRITE
                     setAnkleTauDamp NOTIFY ankleTauDampChanged )
     Q_PROPERTY( double ankleStopTimeout READ ankleStopTimeout WRITE
@@ -154,6 +158,9 @@ class MoveCenterTabController : public QObject
                     setAnkleAutoDetectMinDegPerSec NOTIFY ankleAutoDetectMinDegPerSecChanged )
     Q_PROPERTY( bool ankleDriverConnected READ ankleDriverConnected NOTIFY ankleStatusChanged )
     Q_PROPERTY( QString ankleStatusSummary READ ankleStatusSummary NOTIFY ankleStatusChanged )
+    Q_PROPERTY( bool ankleWaistConnected READ ankleWaistConnected NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( bool ankleLeftFootConnected READ ankleLeftFootConnected NOTIFY ankleTrackerDevicesChanged )
+    Q_PROPERTY( bool ankleRightFootConnected READ ankleRightFootConnected NOTIFY ankleTrackerDevicesChanged )
     Q_PROPERTY( QString ankleWaistDevice READ ankleWaistDevice WRITE
                     setAnkleWaistDevice NOTIFY ankleTrackerDevicesChanged )
     Q_PROPERTY( QString ankleLeftFootDevice READ ankleLeftFootDevice WRITE
@@ -495,6 +502,8 @@ public:
     bool ankleSpeedAdaptive() const;
     int ankleFootPolicy() const;
     int ankleFilterMode() const;
+    int ankleDriverMode() const;
+    int ankleMaxCorrectionDeg() const;
     double ankleTauDamp() const;
     double ankleStopTimeout() const;
     double ankleLiftThresholdCm() const;
@@ -505,6 +514,9 @@ public:
     QString ankleLeftFootDevice() const;
     QString ankleRightFootDevice() const;
     QString ankleWaistDeviceDisplay() const;
+    bool ankleWaistConnected() const { return m_ankleLockClient.telemetry().hasWaistTracker; }
+    bool ankleLeftFootConnected() const { return m_ankleLockClient.telemetry().hasLeftFootTracker; }
+    bool ankleRightFootConnected() const { return m_ankleLockClient.telemetry().hasRightFootTracker; }
     QString ankleLeftFootDeviceDisplay() const;
     QString ankleRightFootDeviceDisplay() const;
     bool ankleShowTrackerLabels() const;
@@ -625,6 +637,8 @@ public slots:
     void setAnkleSpeedAdaptive( bool value );
     void setAnkleFootPolicy( int value );
     void setAnkleFilterMode( int value );
+    void setAnkleDriverMode( int value );
+    void setAnkleMaxCorrectionDeg( int value );
     void setAnkleTauDamp( double value );
     void setAnkleStopTimeout( double value );
     void setAnkleLiftThresholdCm( double value );
@@ -714,6 +728,8 @@ signals:
     void ankleSpeedAdaptiveChanged( bool value );
     void ankleFootPolicyChanged( int value );
     void ankleFilterModeChanged( int value );
+    void ankleDriverModeChanged( int value );
+    void ankleMaxCorrectionDegChanged( int value );
     void ankleTauDampChanged( double value );
     void ankleStopTimeoutChanged( double value );
     void ankleLiftThresholdCmChanged( double value );
